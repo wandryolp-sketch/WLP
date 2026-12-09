@@ -1,0 +1,734 @@
+      if (!upBias && OF.cvd > 0) return { v: "delta contra", bear: false, bull: true, s: "candle de baixa com CVD positivo: venda não sustenta" };
+    }
+    return null;
+  }
+  function ofVolDiv() {
+    var c = M.c15;
+    if (!c || c.length < 45) return null;
+    var n = c.length - 1, i;
+    var hA = -Infinity, hB = -Infinity, lA = Infinity, lB = Infinity, vA = 0, vB = 0;
+    for (i = n - 20; i < n; i++) { if (c[i].h > hA) hA = c[i].h; if (c[i].l < lA) lA = c[i].l; vA += c[i].v; }
+    for (i = n - 40; i < n - 20; i++) { if (c[i].h > hB) hB = c[i].h; if (c[i].l < lB) lB = c[i].l; vB += c[i].v; }
+    if (!(vB > 0)) return null;
+    var drop = Math.round((1 - vA / vB) * 100);
+    if (c[n].c > hA && hA >= hB && vA < vB * 0.82) return { v: "de alta", bear: true, bull: false, s: "novo topo com volume " + drop + "% menor: reversão provável" };
+    if (c[n].c < lA && lA <= lB && vA < vB * 0.82) return { v: "de baixa", bear: false, bull: true, s: "novo fundo com volume " + drop + "% menor: reversão provável" };
+    return null;
+  }
+  function ofFalseBreak() {
+    var c = M.c15;
+    if (!c || c.length < 25) return null;
+    var n = c.length - 1, k = c[n], i, hi = -Infinity, lo = Infinity;
+    for (i = n - 20; i < n; i++) { if (c[i].h > hi) hi = c[i].h; if (c[i].l < lo) lo = c[i].l; }
+    if (k.h > hi && k.c < hi) return { v: "de alta", bear: true, bull: false, s: "furou " + fmt(hi) + " e fechou abaixo: armadilha" };
+    if (k.l < lo && k.c > lo) return { v: "de baixa", bear: false, bull: true, s: "furou " + fmt(lo) + " e fechou acima: armadilha" };
+    return null;
+  }
+
+  function ofStatus(t) { var n = el("ofStatus"); if (n) n.textContent = t; }
+  function ofDot(cls) { var d = el("ofDot"); if (d) d.className = "of-dot " + (cls || ""); }
+  function ofSchedule() {
+    if (OF.rendered) return;
+    OF.rendered = 1;
+    setTimeout(function () { OF.rendered = 0; renderOF(); }, 700);
+  }
+
+  function ofConnect() {
+    if (OF.ws) return;
+    var url = OF_URLS[OF.idx % OF_URLS.length] + OF_STREAMS;
+    var ws;
+    try { ws = new WebSocket(url); } catch (e) { ofStatus("stream de fluxo indisponível neste navegador"); ofDot("off"); return; }
+    OF.ws = ws;
+    ws.onopen = function () { OF.ready = true; ofDot("on"); ofStatus("fluxo conectado · aggTrade + depth20 · 100 ms"); };
+    ws.onmessage = function (ev) {
+      var msg;
+      try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      var st = msg.stream || "", d = msg.data;
+      if (!d) return;
+      if (st.indexOf("aggTrade") >= 0) ofTrade(d);
+      else if (st.indexOf("depth") >= 0) ofDepth(d);
+      ofSchedule();
+    };
+    ws.onclose = function () {
+      OF.ws = null; OF.ready = false; ofDot("off"); ofStatus("reconectando ao fluxo…");
+      OF.idx++;
+      setTimeout(ofConnect, 4000);
+    };
+    ws.onerror = function () { try { ws.close(); } catch (e) {} };
+  }
+
+  function renderLadder(box) {
+    var keys = Object.keys(OF.fp);
+    if (!keys.length) { box.innerHTML = '<div class="feed-empty">Aguardando negócios…</div>'; return; }
+    var rows = keys.map(function (k) { var c = OF.fp[k]; return { p: c.p, b: c.b, s: c.s, v: c.b + c.s }; });
+    rows.sort(function (x, y) { return y.p - x.p; });
+    var max = 0, poc = null;
+    rows.forEach(function (r) { if (r.v > max) { max = r.v; poc = r; } });
+    if (rows.length > 16) {
+      var mid = OF.price, idx = 0, dist = Infinity, i;
+      for (i = 0; i < rows.length; i++) { var d2 = Math.abs(rows[i].p - mid); if (d2 < dist) { dist = d2; idx = i; } }
+      var from = Math.max(0, Math.min(idx - 8, rows.length - 16));
+      rows = rows.slice(from, from + 16);
+    }
+    var head = '<div class="of-row head"><span>preço</span><span>compra</span><span>venda</span><span class="dv">delta</span></div>';
+    box.innerHTML = head + rows.map(function (r) {
+      var bw = max > 0 ? (r.b / max) * 100 : 0, sw = max > 0 ? (r.s / max) * 100 : 0, dv = r.b - r.s;
+      return '<div class="of-row' + (poc && r.p === poc.p ? " poc" : "") + '">' +
+        '<span>' + fmt(r.p) + '</span>' +
+        '<span class="bar"><i class="b" style="width:' + bw.toFixed(1) + '%"></i></span>' +
+        '<span class="bar"><i class="s" style="width:' + sw.toFixed(1) + '%"></i></span>' +
+        '<span class="dv ' + (dv > 0 ? "up" : dv < 0 ? "down" : "") + '">' + (dv >= 0 ? "+" : "") + dv.toFixed(2) + '</span></div>';
+    }).join("");
+    var meta = el("fpMeta");
+    if (meta) meta.textContent = "1m · nível de " + (OF.step >= 1 ? OF.step.toFixed(0) : String(OF.step).replace(".", ","));
+  }
+
+  function renderBook(box) {
+    var b = OF.book.b, a = OF.book.a;
+    if (!b.length || !a.length) { box.innerHTML = '<div class="feed-empty">Aguardando profundidade…</div>'; return; }
+    var asks = a.slice(0, 8), bids = b.slice(0, 8), max = 0;
+    asks.concat(bids).forEach(function (l) { if (l.q > max) max = l.q; });
+    var wallP = OF.wall ? OF.wall.p : null;
+    function row(l, cls) {
+      return '<div class="of-brow ' + cls + (wallP === l.p ? " wall" : "") + '">' +
+        '<span>' + fmt(l.p) + '</span>' +
+        '<span class="bar"><i style="width:' + (max > 0 ? (l.q / max) * 100 : 0).toFixed(1) + '%"></i></span>' +
+        '<span class="q">' + l.q.toFixed(2) + '</span></div>';
+    }
+    box.innerHTML = asks.slice().reverse().map(function (l) { return row(l, "ask"); }).join("") +
+      '<div class="of-mid"><span>' + fmt(OF.price || (b[0].p + a[0].p) / 2) + '</span><span>spread ' + OF.spread.toFixed(2) + '</span></div>' +
+      bids.map(function (l) { return row(l, "bid"); }).join("");
+    var meta = el("obMeta");
+    if (meta) meta.textContent = "imbalance " + (OF.imb == null ? "—" : Math.round(OF.imb * 100) + "% compra");
+  }
+
+  function renderExtras(of) {
+    var box = el("ofExtras");
+    if (!box) return;
+    var s5 = M.T["5m"] && M.T["5m"].snap;
+    var lat = s5 ? !!s5.range : null;
+    var ex = ofExhaustion();
+    var dv = ofVolDiv();
+    var fb = ofFalseBreak();
+    var wf = wfOf(M.sel);
+    var ok = wf.filter(function (f) { return f.exp > 0; }).length;
+    var cards = [
+      { lbl: "Mercado lateral", v: lat == null ? "—" : lat ? "SIM" : "não",
+        s: lat == null ? "5m ainda carregando"
+          : "5m · tendência " + (s5 && s5.regime ? s5.regime.trend : 0) + "/100 · " +
+            (lat ? "consolidação: gatilho barrado" : "direção definida: liberado"),
+        cls: lat == null ? "" : lat ? "down" : "up" },
+      { lbl: "Exaustão", v: ex ? ex.v : "não", s: ex ? ex.s : "sem clímax de volume agora",
+        cls: ex && ex.bear ? "down" : ex && ex.bull ? "up" : "" },
+      { lbl: "Divergência de volume", v: dv ? dv.v : "não", s: dv ? dv.s : "preço e volume andando juntos",
+        cls: dv && dv.bear ? "down" : dv && dv.bull ? "up" : "" },
+      { lbl: "Rompimento falso", v: fb ? fb.v : "não", s: fb ? fb.s : "nenhum rompimento falho no candle",
+        cls: fb && fb.bear ? "down" : fb && fb.bull ? "up" : "" },
+      { lbl: "Walk-forward · " + M.sel, v: wf.length ? ok + "/" + wf.length : "—",
+        s: !wf.length ? "série curta para validar" : ok === wf.length ? "consistente fora da amostra"
+          : ok ? "parcial: parte dos blocos positiva" : "sem consistência: não operar",
+        cls: !wf.length ? "" : ok === wf.length ? "up" : ok === 0 ? "down" : "" }
+    ];
+    box.innerHTML = cards.map(function (k) {
+      return '<div class="ind ' + k.cls + '"><div class="lbl">' + k.lbl + '</div><b>' + k.v + '</b><small>' + k.s + '</small></div>';
+    }).join("");
+  }
+
+  function renderWF() {
+    var body = el("wfBody");
+    if (!body) return;
+    var wf = wfOf(M.sel);
+    var meta = el("wfMeta"), foot = el("wfFoot");
+    if (!wf.length) {
+      body.innerHTML = '<tr><td colspan="6">Série curta demais para três blocos.</td></tr>';
+      if (meta) meta.textContent = M.sel;
+      return;
+    }
+    var ok = wf.filter(function (f) { return f.exp > 0; }).length;
+    body.innerHTML = wf.map(function (f) {
+      var st = f.stats;
+      var cls = f.exp > 0 ? "up" : "down";
+      return '<tr><td><b>Bloco ' + f.block + '</b></td>' +
+        '<td>' + (f.from ? hhmm(f.from) + " " + new Date(f.from).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }) : "—") +
+        " → " + (f.to ? hhmm(f.to) + " " + new Date(f.to).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }) : "—") + '</td>' +
+        '<td><b>' + st.n + '</b></td>' +
+        '<td>' + (st.n ? Math.round(f.hit * 100) + "%" : "—") + '</td>' +
+        '<td><span class="' + cls + '">' + (st.n ? (f.exp >= 0 ? "+" : "") + f.exp.toFixed(2).replace(".", ",") + "R" : "—") + '</span></td>' +
+        '<td>' + (!st.n ? "sem gatilhos no bloco" : f.exp > 0 ? "positivo" : "negativo") + '</td></tr>';
+    }).join("");
+    if (meta) meta.textContent = M.sel + " · " + wf.length + " blocos";
+    if (foot) {
+      foot.innerHTML = ok === wf.length
+        ? '<b>Consistente:</b> a mesma regra ficou positiva nos ' + wf.length + ' blocos. Ainda é histórico, não garantia.'
+        : ok === 0
+        ? '<b>Atenção:</b> nenhum bloco positivo — a regra não sobreviveu fora da amostra. Precisão antes de frequência.'
+        : '<b>Parcial:</b> ' + ok + ' de ' + wf.length + ' blocos positivos. Operar com posição menor até a consistência aparecer.';
+    }
+  }
+
+  function renderOF() {
+    var grid = el("ofGrid");
+    if (!grid) return;
+    /* painel do fluxo só desenha quando está na tela e a aba está ativa */
+    if (!shown("fluxo") || document.hidden) return;
+    var now = Date.now();
+    if (now - OF.tpsT > 1000) { OF.tps = OF.tpsN; OF.tpsN = 0; OF.tpsT = now; }
+    var of = ofSnapshot();
+    var cards = [
+      { lbl: "Delta", v: of.n ? btc(of.delta) : "—",
+        s: of.n ? "compra " + of.buy.toFixed(2).replace(".", ",") + " · venda " + of.sell.toFixed(2).replace(".", ",") : "aguardando o fluxo",
+        cls: !of.n ? "" : of.delta > 0 ? "up" : of.delta < 0 ? "down" : "" },
+      { lbl: "CVD", v: of.n ? btc(of.cvd) : "—",
+        s: of.n ? "força acumulada desde a abertura" : "aguardando o fluxo",
+        cls: !of.n ? "" : of.cvd > 0 ? "up" : of.cvd < 0 ? "down" : "" },
+      { lbl: "Bid/Ask Imbalance", v: of.imb == null ? "—" : Math.round(of.imb * 100) + "%",
+        s: of.imb == null ? "livro indisponível" : of.imb >= 0.5 ? "livro pesado na compra (top 10)" : "livro pesado na venda (top 10)",
+        cls: of.imb == null ? "" : of.imb >= 0.5 ? "up" : "down" },
+      { lbl: "Absorção", v: of.absorb.bear ? "compra" : of.absorb.bull ? "venda" : "—",
+        s: of.absorb.txt,
+        cls: of.absorb.bear ? "down" : of.absorb.bull ? "up" : "" },
+      { lbl: "Footprint · POC", v: of.poc ? "$" + fmt(of.poc.p) : "—",
+        s: of.poc ? of.poc.v.toFixed(2).replace(".", ",") + " BTC no nível" : "aguardando negócios",
+        cls: "" },
+      { lbl: "Liquidity Wall", v: of.wall ? "$" + fmt(of.wall.p) : "—",
+        s: of.wall ? of.wall.q.toFixed(2).replace(".", ",") + " BTC · " + of.wall.ratio.toFixed(1).replace(".", ",") + "× a média do lado " + of.wall.side
+          : "nenhuma concentração acima de 3×",
+        cls: of.wall ? "down" : "" },
+      { lbl: "Spread", v: of.spread ? "$" + of.spread.toFixed(2).replace(".", ",") : "—",
+        s: of.spread && OF.price ? (of.spread / OF.price * 10000).toFixed(2).replace(".", ",") + " bps de custo de entrada" : "aguardando o livro",
+        cls: "" },
+      { lbl: "Negócios", v: OF.n.toLocaleString("pt-BR"),
+        s: OF.tps + " por segundo · " + (OF.ready ? "stream ativo" : "stream parado"),
+        cls: OF.ready ? "up" : "down" }
+    ];
+    grid.innerHTML = cards.map(function (k) {
+      return '<div class="ind ' + k.cls + '"><div class="lbl">' + k.lbl + '</div><b>' + k.v + '</b><small>' + k.s + '</small></div>';
+    }).join("");
+
+    var lad = el("ofLadder"); if (lad) renderLadder(lad);
+    var bk = el("ofBook"); if (bk) renderBook(bk);
+    renderExtras(of);
+    renderWF();
+    renderLayers();
+
+    var cl = el("ofClock"); if (cl) cl.textContent = "atualizado " + hhmmss(now);
+    var tr = el("ofTrades"); if (tr) tr.textContent = OF.n.toLocaleString("pt-BR") + " negócios";
+    var rt = el("ofRate"); if (rt) rt.textContent = OF.tps + "/s";
+  }
+
+  /* ---------------- gráfico ao vivo (candle em formação, zoom, mira, marcadores) ---------------- */
+  var TF_MS = { "1m": 60000, "5m": 300000, "15m": 900000, "30m": 1800000, "1h": 3600000 };
+  M.view = { n: 90, off: 0 };
+  M.cross = null;
+  M.live = {};
+  var chartRaf = 0, chartLast = 0, chartHit = { cw: 6, padL: 10, plotW: 600, bars: 0, start: 0 };
+
+  function chartBars() {
+    var closed = M.data[M.sel] || [];
+    var arr = closed.slice(-420);
+    var lv = M.live[M.sel];
+    if (lv && (!arr.length || lv.t > arr[arr.length - 1].t)) arr.push(lv);
+    else if (lv && arr.length && lv.t === arr[arr.length - 1].t) arr[arr.length - 1] = lv;
+    return arr;
+  }
+  function requestDraw(force) {
+    if (!shown("grafico")) return;
+    var now = Date.now();
+    if (!force && now - chartLast < 80) {
+      if (!chartRaf) chartRaf = setTimeout(function () { chartRaf = 0; requestDraw(true); }, 90);
+      return;
+    }
+    if (chartRaf) { clearTimeout(chartRaf); chartRaf = 0; }
+    chartLast = now;
+    drawChart();
+  }
+  function tickStep(range, maxLines) {
+    var raw = range / maxLines, mag = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10)), f = raw / mag;
+    return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * mag;
+  }
+  function fmtTime(ts, withDay) {
+    var d = new Date(ts), s = ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+    return withDay ? ("0" + d.getDate()).slice(-2) + "/" + ("0" + (d.getMonth() + 1)).slice(-2) + " " + s : s;
+  }
+
+  function drawChart() {
+    var cv = el("priceChart");
+    if (!cv) return;
+    var bars = chartBars();
+    if (bars.length < 30) return;
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var W = Math.max(320, cv.getBoundingClientRect().width || 900);
+    var H = Math.max(300, cv.getBoundingClientRect().height || 460);
+    var tw = Math.round(W * dpr), th = Math.round(H * dpr);
+    if (cv.width !== tw || cv.height !== th) { cv.width = tw; cv.height = th; }
+    var ctx = cv.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = "#0a0e13"; ctx.fillRect(0, 0, W, H);
+
+    var nShow = Math.max(20, Math.min(M.view.n, 240, bars.length));
+    M.view.off = Math.max(0, Math.min(M.view.off, bars.length - nShow));
+    var end = bars.length - M.view.off, start = Math.max(0, end - nShow);
+    var data = bars.slice(start, end);
+    var closes = bars.map(function (b) { return b.c; });
+    var e21 = ema(closes, 21).slice(start, end), e55 = ema(closes, 55).slice(start, end);
+
+    var padL = 10, padR = 74, padT = 34, padB = 26, volH = Math.round(H * 0.13);
+    var plotW = W - padL - padR, plotH = H - padT - padB;
+    var priceH = plotH - volH - 6;
+    var hi = -Infinity, lo = Infinity;
+    data.forEach(function (d) { if (d.h > hi) hi = d.h; if (d.l < lo) lo = d.l; });
+    var pad = (hi - lo) * 0.08 || 1; hi += pad; lo -= pad;
+    function y(v) { return padT + priceH - ((v - lo) / (hi - lo)) * priceH; }
+    function vAt(py) { return lo + (hi - lo) * (1 - (py - padT) / priceH); }
+    var cw = plotW / (data.length + 3);   /* 3 barras de respiro à direita, como no TradingView */
+    function xAt(i) { return padL + cw * i + cw / 2; }
+    chartHit = { cw: cw, padL: padL, plotW: plotW, bars: bars.length, start: start, padT: padT, priceH: priceH, plotH: plotH, nShow: nShow };
+    var bw = Math.max(1.2, cw * 0.7);
+    var mono = '500 10px "JetBrains Mono", ui-monospace, monospace';
+    ctx.font = mono; ctx.textBaseline = "middle";
+
+    /* grade de preço */
+    var step = tickStep(hi - lo, 6), p0 = Math.ceil(lo / step) * step;
+    ctx.textAlign = "left";
+    for (var pv = p0; pv < hi; pv += step) {
+      var py = y(pv);
+      ctx.strokeStyle = "rgba(255,255,255,.045)";
+      ctx.beginPath(); ctx.moveTo(padL, Math.round(py) + .5); ctx.lineTo(padL + plotW, Math.round(py) + .5); ctx.stroke();
+      ctx.fillStyle = "#6b7788"; ctx.fillText(fmt(pv), padL + plotW + 8, py);
+    }
+    /* grade de tempo */
+    var cms = TF_MS[M.sel] || 60000, mins = [1, 2, 3, 5, 10, 15, 30, 60, 120, 240, 360, 720, 1440], tms = cms * 5;
+    for (var mi = 0; mi < mins.length; mi++) { tms = mins[mi] * 60000; if (tms / cms * cw >= 80 && tms >= cms) break; }
+    ctx.textAlign = "center";
+    data.forEach(function (d, i) {
+      if (d.t % tms !== 0) return;
+      var x = Math.round(xAt(i)) + .5, mid = (new Date(d.t)).getHours() === 0 && (new Date(d.t)).getMinutes() === 0;
+      ctx.strokeStyle = "rgba(255,255,255,.04)";
+      ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + plotH); ctx.stroke();
+      ctx.fillStyle = "#6b7788"; ctx.fillText(fmtTime(d.t, mid), x, H - padB / 2 + 2);
+    });
+
+    /* volume + candles */
+    var maxVol = maxOf(data.map(function (d) { return d.v; })) || 1;
+    data.forEach(function (d, i) {
+      var x = xAt(i), up = d.c >= d.o, col = up ? "#35e0a1" : "#ff5d73";
+      var bh = (d.v / maxVol) * volH;
+      ctx.fillStyle = up ? "rgba(53,224,161,.22)" : "rgba(255,93,115,.22)";
+      ctx.fillRect(x - bw / 2, padT + plotH - bh, bw, bh);
+      ctx.strokeStyle = col; ctx.fillStyle = col;
+      ctx.beginPath(); ctx.moveTo(Math.round(x) + .5, y(d.h)); ctx.lineTo(Math.round(x) + .5, y(d.l)); ctx.stroke();
+      var yo = y(d.o), yc = y(d.c);
+      ctx.fillRect(x - bw / 2, Math.min(yo, yc), bw, Math.max(1, Math.abs(yc - yo)));
+    });
+
+    function line(vals, color) {
+      ctx.beginPath();
+      vals.forEach(function (v, i) { if (i) ctx.lineTo(xAt(i), y(v)); else ctx.moveTo(xAt(i), y(v)); });
+      ctx.strokeStyle = color; ctx.lineWidth = 1.3; ctx.stroke(); ctx.lineWidth = 1;
+    }
+    line(e21, "rgba(79,224,255,.85)"); line(e55, "rgba(232,176,74,.85)");
+
+    /* níveis do plano */
+    var plan = M.plan;
+    if (plan && data.length) {
+      var lv = [["ENTRADA", plan.entry, "rgba(255,255,255,.6)"], ["STOP", plan.stop, "rgba(255,93,115,.9)"]]
+        .concat(plan.targets.map(function (t, k) { return ["ALVO " + (k + 1), t, "rgba(53,224,161,.9)"]; }));
+      lv.forEach(function (l) {
+        var ly = y(l[1]);
+        if (ly < padT || ly > padT + priceH) return;
+        ctx.setLineDash([4, 5]); ctx.strokeStyle = l[2];
+        ctx.beginPath(); ctx.moveTo(padL, ly); ctx.lineTo(padL + plotW, ly); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = l[2]; ctx.textAlign = "left"; ctx.font = '600 8.5px "JetBrains Mono", monospace';
+        ctx.fillText(l[0], padL + 6, ly - 7); ctx.font = mono;
+      });
+    }
+
+    /* marcadores dos gatilhos publicados (triângulos como no TradingView) */
+    M.feed.forEach(function (it) {
+      if (it.test || !it.bt || it.tf !== M.sel) return;
+      for (var i = 0; i < data.length; i++) {
+        if (data[i].t !== it.bt) continue;
+        var x = xAt(i), buy = it.dir === "long", d = data[i];
+        ctx.fillStyle = buy ? "#35e0a1" : "#ff5d73";
+        ctx.beginPath();
+        if (buy) { var by = y(d.l) + 8; ctx.moveTo(x, by); ctx.lineTo(x - 6, by + 10); ctx.lineTo(x + 6, by + 10); }
+        else { var sy = y(d.h) - 8; ctx.moveTo(x, sy); ctx.lineTo(x - 6, sy - 10); ctx.lineTo(x + 6, sy - 10); }
+        ctx.closePath(); ctx.fill();
+        break;
+      }
+    });
+
+    /* último preço + contagem regressiva */
+    var last = data[data.length - 1], lastUp = last.c >= last.o, lcol = lastUp ? "#35e0a1" : "#ff5d73";
+    var ly2 = y(last.c);
+    ctx.setLineDash([2, 3]); ctx.strokeStyle = lcol;
+    ctx.beginPath(); ctx.moveTo(padL, ly2); ctx.lineTo(padL + plotW, ly2); ctx.stroke(); ctx.setLineDash([]);
+    var liveBar = M.live[M.sel], left = liveBar ? Math.max(0, liveBar.ct - Date.now()) : 0;
+    ctx.fillStyle = lcol; ctx.fillRect(padL + plotW + 2, ly2 - 17, padR - 4, 34);
+    ctx.fillStyle = "#06080b"; ctx.textAlign = "left"; ctx.font = '700 10.5px "JetBrains Mono", monospace';
+    ctx.fillText(fmt(last.c), padL + plotW + 6, ly2 - 6);
+    ctx.font = '500 9.5px "JetBrains Mono", monospace';
+    ctx.fillText(liveBar ? Math.floor(left / 60000) + ":" + ("0" + Math.floor((left % 60000) / 1000)).slice(-2) : "—", padL + plotW + 6, ly2 + 7);
+    ctx.font = mono;
+
+    /* mira */
+    var ci = -1, cd = last;
+    if (M.cross && M.cross.x >= padL && M.cross.x <= padL + plotW && M.cross.y >= padT && M.cross.y <= padT + plotH) {
+      ci = Math.max(0, Math.min(data.length - 1, Math.floor((M.cross.x - padL) / cw)));
+      cd = data[ci];
+      var cx = Math.round(xAt(ci)) + .5, cy = Math.round(M.cross.y) + .5;
+      ctx.setLineDash([3, 3]); ctx.strokeStyle = "rgba(255,255,255,.38)";
+      ctx.beginPath(); ctx.moveTo(cx, padT); ctx.lineTo(cx, padT + plotH); ctx.moveTo(padL, cy); ctx.lineTo(padL + plotW, cy); ctx.stroke(); ctx.setLineDash([]);
+      if (M.cross.y <= padT + priceH) {
+        ctx.fillStyle = "#2b3442"; ctx.fillRect(padL + plotW + 2, cy - 9, padR - 4, 18);
+        ctx.fillStyle = "#e9f0f7"; ctx.textAlign = "left"; ctx.fillText(fmt(vAt(M.cross.y)), padL + plotW + 6, cy);
+      }
+      var tl = fmtTime(cd.t, true), tw2 = ctx.measureText(tl).width + 14;
+      ctx.fillStyle = "#2b3442"; ctx.fillRect(Math.min(W - tw2, Math.max(0, cx - tw2 / 2)), padT + plotH + 2, tw2, 18);
+      ctx.fillStyle = "#e9f0f7"; ctx.textAlign = "center"; ctx.fillText(tl, Math.min(W - tw2 / 2, Math.max(tw2 / 2, cx)), padT + plotH + 11);
+    }
+
+    /* cabeçalho OHLC */
+    var chg = cd.o ? (cd.c - cd.o) / cd.o * 100 : 0, up2 = cd.c >= cd.o;
+    ctx.textAlign = "left"; ctx.font = '600 11px "JetBrains Mono", monospace'; ctx.fillStyle = "#cfd8e4";
+    ctx.fillText("BTC/USDT · " + M.sel + " · Binance" + (liveBar ? "  ● ao vivo" : ""), padL + 4, 12);
+    ctx.font = mono;
+    var oh = "A " + fmt(cd.o) + "  Máx " + fmt(cd.h) + "  Mín " + fmt(cd.l) + "  F " + fmt(cd.c) + "  " + (chg >= 0 ? "+" : "") + chg.toFixed(2).replace(".", ",") + "%  Vol " + cd.v.toFixed(1).replace(".", ",");
+    ctx.fillStyle = up2 ? "#35e0a1" : "#ff5d73"; ctx.fillText(oh, padL + 4, 26);
+
+    var meta = el("chartMeta");
+    if (meta) meta.textContent = fmt(last.c) + " · " + data.length + " candles · " + (liveBar ? "ao vivo" : "último fechado " + hhmm(last.ct)) + " · roda = zoom · arrastar = mover";
+  }
+
+  (function wireChart() {
+    var cv = el("priceChart");
+    if (!cv) return;
+    var drag = null;
+    function pos(e) { var r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+    cv.addEventListener("pointerdown", function (e) { drag = { x: e.clientX, off: M.view.off }; try { cv.setPointerCapture(e.pointerId); } catch (x) {} });
+    cv.addEventListener("pointermove", function (e) {
+      M.cross = pos(e);
+      if (drag) {
+        var moved = Math.round((e.clientX - drag.x) / (chartHit.cw || 6));
+        M.view.off = Math.max(0, drag.off + moved);
+      }
+      requestDraw(true);
+    });
+    function up() { drag = null; }
+    cv.addEventListener("pointerup", up);
+    cv.addEventListener("pointercancel", up);
+    cv.addEventListener("pointerleave", function () { M.cross = null; drag = null; requestDraw(true); });
+    cv.addEventListener("wheel", function (e) {
+      e.preventDefault();
+      M.view.n = Math.max(25, Math.min(240, Math.round(M.view.n * (e.deltaY > 0 ? 1.12 : 0.89))));
+      requestDraw(true);
+    }, { passive: false });
+    cv.addEventListener("dblclick", function () { M.view.n = 90; M.view.off = 0; requestDraw(true); });
+    var rs = el("chartReset");
+    if (rs) rs.addEventListener("click", function () { M.view.n = 90; M.view.off = 0; requestDraw(true); });
+  })();
+
+  /* ---------------- rede ---------------- */
+  function fetchKlines(interval, limit, endTime) {
+    var idx = 0;
+    function attempt() {
+      if (idx >= BASES.length) return Promise.reject(new Error("feed indisponível"));
+      var url = BASES[idx] + "/api/v3/klines?symbol=" + SYMBOL + "&interval=" + interval + "&limit=" + limit +
+        (endTime ? "&endTime=" + endTime : "");
+      return fetch(url, { cache: "no-store" })
+        .then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          return r.json();
+        })
+        .then(function (rows) {
+          if (!Array.isArray(rows) || rows.length < 60) throw new Error("dados insuficientes");
+          return rows.map(function (k) {
+            return { t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5], ct: +k[6] };
+          });
+        })
+        .catch(function (e) {
+          idx++;
+          return idx < BASES.length ? attempt() : Promise.reject(e);
+        });
+    }
+    return attempt();
+  }
+  function pagedKlines(interval, total) {
+    var out = [], end = Date.now();
+    function step() {
+      if (out.length >= total) return Promise.resolve(out);
+      return fetchKlines(interval, 1000, end).then(function (rows) {
+        var oldest = rows[0].t;
+        out = rows.concat(out);
+        end = oldest - 1;
+        if (rows.length < 400) return out;
+        return step();
+      });
+    }
+    return step();
+  }
+
+  function mergeKlines(a, b) {
+    var map = {}, out = [];
+    a.concat(b).forEach(function (k) { map[k.t] = k; });
+    for (var key in map) out.push(map[key]);
+    out.sort(function (x, y) { return x.t - y.t; });
+    return out;
+  }
+
+  function closedOnly(rows) {
+    var now = Date.now();
+    return rows.filter(function (k) { return k.ct < now - 200; });
+  }
+
+  function syncSel() {
+    var st = M.T[M.sel];
+    if (!st || !st.snap) {
+      for (var i = 0; i < TFS.length; i++) {
+        if (M.T[TFS[i]] && M.T[TFS[i]].snap) { M.sel = TFS[i]; st = M.T[M.sel]; break; }
+      }
+    }
+    if (!st || !st.snap) return false;
+    M.series = st.series;
+    M.snap = st.snap;
+    M.stats = st.stats;
+    M.riskMult = st.mult;
+    M.plan = st.plan || null;
+    M.c15 = M.data[M.sel] || [];
+    M.chart = M.c15.slice(-220);
+    M.price = st.snap.price;
+    return true;
+  }
+
+  function refreshEngine() {
+    var any = false;
+    for (var t = 0; t < TFS.length; t++) {
+      var tf = TFS[t], cfg = TF_CFG[tf];
+      var st = M.T[tf] || (M.T[tf] = { lock: null, seenCandle: 0, plan: null });
+      var base = M.data[tf];
+      var h1 = M.data[TF_HIGHER[tf][0]];
+      var h2 = M.data[TF_HIGHER[tf][1]];
+      if (!base || !h1 || !h2) continue;
+      if (base.length < 200 || h1.length < 60 || h2.length < 40) continue;
+
+      /* cache: só recalcula quando chega candle novo nesta minutagem ou nas maiores */
+      var key = base.length + "|" + base[base.length - 1].t + "|" + h1[h1.length - 1].t + "|" + h2[h2.length - 1].t;
+      if (st.sKey !== key || !st.snap) {
+        st.series = computeSeries(base, h1, h2);
+        st.series.pw = medirPadroes(st.series);
+        st.series.ps = medirSetups(st.series);
+        st.series.fw = medirPesos(st.series, cfg);
+        var candle = base[base.length - 1].t;
+        /* calibração só nas duas minutagens que publicam gatilho: contexto não gera plano */
+        if (!OPERATE[tf]) {
+          st.calib = { mult: RISK_ATR, stats: null, exp: 0, score: 0 };
+        } else if (!st.calib || candle !== st.calibCandle) {
+          st.calib = calibrate(st.series, cfg);
+          st.calibCandle = candle;
+          st.wf = null;
+          st.wfKey = null;
+        }
+        st.sKey = key;
+        st.mult = st.calib.mult;
+        st.stats = st.calib.stats;
+        st.snap = evalAt(st.series, base.length - 1, cfg);
+        if (st.snap) {
+          st.best = st.snap.long.score >= st.snap.short.score ? st.snap.long : st.snap.short;
+          st.iq = OPERATE[tf] ? iaEval(tf, st) : null;
+          if (st.best.strong && st.iq && st.iq.ok) {
+            st.plan = buildPlan(st.best.side, st.snap.price, st.snap.atr, probsFrom(st.stats), st.mult, estruturaStop(st.series, st.best.side, st.snap.price, st.snap.atr));
+          }
+          /* candle de 1m anormalmente largo com volume fora do padrão: notícia ou liquidez caótica */
+          if (tf === "1m") {
+            var li = base.length - 1, sg = st.series, av1 = sg.av[li] || 0;
+            var newBar = !M.spike || sg.c15[li].t > (M.spike.t || 0);
+            if (newBar && sg.a[li] > 0 && (sg.highs[li] - sg.lows[li]) > 3 * sg.a[li] && av1 > 0 && sg.vols[li] > 3 * av1) {
+              M.spike = { t: sg.c15[li].t, until: Date.now() + 15 * 60000,
+                why: "volatilidade de notícia: candle de " + ((sg.highs[li] - sg.lows[li]) / sg.a[li]).toFixed(1).replace(".", ",") +
+                  "× ATR com volume " + (sg.vols[li] / av1).toFixed(1).replace(".", ",") + "× a média — gatilhos pausados 15 min" };
+            }
+          }
+        }
+      }
+      any = true;
+    }
+    if (!any) return;
+    if (!syncSel()) return;
+    renderTfStrip();
+    renderVerdict();
+    if (shown("confluencia")) renderConf();
+    if (shown("indicadores")) renderIndicators();
+    if (shown("padroes")) renderPatterns();
+    if (shown("estrategias")) renderEstrategias();
+    if (shown("gatilho")) { renderPlan(); renderLayers(); renderQuality(); renderRisk(); renderNews(); }
+    if (shown("grafico")) requestDraw(true);
+    if (shown("diario")) renderDiary();
+    if (shown("priceaction")) renderPA();
+    if (shown("inteligencia")) renderIA();
+    if (shown("aprendizado")) renderAprendizado();
+    if (shown("validacao")) renderValidacao();
+    if (shown("agentes")) renderAgentes();
+    if (shown("sistema")) renderSistema();
+  }
+
+  function renderTfStrip() {
+    var box = el("tfStrip");
+    if (!box) return;
+    box.innerHTML = TFS.map(function (tf) {
+      var st = M.T[tf];
+      var best = st && st.best;
+      var cls = "tf-pill";
+      if (tf === M.sel) cls += " on";
+      if (OPERATE[tf]) cls += " op";
+      if (best && best.strong) cls += " strong " + (best.side === "long" ? "buy" : "sell");
+      var ch = tfChance(tf);
+      if (ch && ch.src === "base") cls += " weak";
+      var arrow = best ? (best.side === "long" ? "▲ " : "▼ ") : "";
+      var lbl = ch ? arrow + chTxt(ch) : "—";
+      return '<button class="' + cls + '" data-tf="' + tf + '" title="' + chSrc(ch).replace(/"/g, "") + '"><b>' + tf + '</b><span>' + lbl + '</span></button>';
+    }).join("");
+  }
+
+  function selectTf(tf) {
+    if (TFS.indexOf(tf) < 0) return;
+    M.sel = tf;
+    M.view.off = 0;
+    if (!syncSel()) return;
+    M.planTf = tf;
+    renderTfStrip();
+    renderVerdict();
+    renderConf();
+    renderIndicators();
+    renderPatterns();
+    renderEstrategias();
+    renderPlan();
+    renderLayers();
+    drawChart();
+  }
+
+  function scanTriggers() {
+    var now = Date.now();
+    for (var t = 0; t < TFS.length; t++) {
+      var tf = TFS[t], st = M.T[tf];
+      if (!st || !st.snap) continue;
+      var base = M.data[tf];
+      if (!base || !base.length) continue;
+      var candle = base[base.length - 1].t;
+      if (st.seenCandle === candle) continue;
+      st.seenCandle = candle;
+
+      if (!OPERATE[tf]) continue;
+
+      if (st.lock === "long" && !(st.snap.long.flags[0] && st.snap.long.flags[1])) st.lock = null;
+      if (st.lock === "short" && !(st.snap.short.flags[0] && st.snap.short.flags[1])) st.lock = null;
+
+      var best = st.snap.long.strong ? st.snap.long : st.snap.short.strong ? st.snap.short : null;
+      if (!best) continue;
+      /* WLP inteligente: chance e confirmação entre 70% e 100%, regime e falso rompimento */
+      if (!st.iq || !st.iq.ok || st.iq.side !== best.side) { iaCount(st.iq); continue; }
+      if (!gate(tf, best.side, now).ok) continue;
+      /* limite diário, sequência de perdas e janela de notícia barram antes do fluxo */
+      if (!riskGate(now).ok) continue;
+      /* o fluxo só barra: nunca cria gatilho por conta própria */
+      if (!flowGate(best.side).ok) continue;
+
+      var plan = buildPlan(best.side, st.snap.price, st.snap.atr, probsFrom(st.stats), st.mult);
+      st.lock = best.side;
+      st.plan = plan;
+      pushTrigger(tf, best.side, best.score, plan, false);
+    }
+  }
+
+  var FETCH = ["1m", "5m", "15m", "30m", "1h", "4h", "1d"];
+
+  function tick() {
+    if (M.busy) return;
+    M.busy = true;
+    var boot = !(M.data["1m"] && M.data["1m"].length);
+
+    var jobs = FETCH.map(function (tf) {
+      if (boot) return pagedKlines(tf, TF_CFG[tf] ? TF_CFG[tf].window : tf === "4h" ? 600 : 300);
+      return fetchKlines(tf, tf === "1d" ? 400 : 600);
+    });
+
+    Promise.all(jobs)
+      .then(function (res) {
+        for (var i = 0; i < FETCH.length; i++) {
+          var tf = FETCH[i];
+          M.data[tf] = closedOnly(mergeKlines(M.data[tf] || [], res[i]));
+        }
+        var base = M.data["1m"];
+        M.nextClose = base[base.length - 1].ct;
+        M.price = base[base.length - 1].c;
+      })
+      .then(function () {
+        M.fail = 0;
+        refreshEngine();
+        if (!M.snap) throw new Error("histórico insuficiente");
+        scanTriggers();
+        trackFeed();
+        renderVerdict();
+        clock();
+      })
+      .catch(function () {
+        M.fail++;
+        var why = el("verdictWhy");
+        if (why && M.fail > 1 && !M.snap) why.textContent = "Feed da Binance indisponível agora. Tentando de novo…";
+      })
+      .then(function () { M.busy = false; });
+  }
+
+  function clock() {
+    var out = el("verdictClock");
+    if (!out) return;
+    var lv1 = M.live && M.live["1m"];
+    var nc = lv1 ? lv1.ct : (M.nextClose ? M.nextClose + 60000 : 0);
+    if (!nc) { out.textContent = "—"; return; }
+    var ms = Math.max(0, nc - Date.now());
+    var mm = Math.floor(ms / 60000), ss = Math.floor((ms % 60000) / 1000);
+    out.textContent = "candle fecha em " + mm + ":" + (ss < 10 ? "0" : "") + ss;
+  }
+
+  /* ---------------- controles ---------------- */
+  function syncChips() {
+    var s = el("btnSound"), n = el("btnNotify");
+    if (s) { s.textContent = prefs.sound ? "Som ligado" : "Som"; s.classList.toggle("on", prefs.sound); }
+    if (n) { n.textContent = prefs.notify ? "Notificação ligada" : "Notificação"; n.classList.toggle("on", prefs.notify); }
+  }
+
+  el("btnSound").addEventListener("click", function () {
+    prefs.sound = !prefs.sound; savePrefs(); syncChips();
+    if (prefs.sound) beep("long");
+  });
+  el("btnNotify").addEventListener("click", function () {
+    if (typeof Notification === "undefined") return;
+    if (!prefs.notify) {
+      Notification.requestPermission().then(function (p) {
+        prefs.notify = p === "granted"; savePrefs(); syncChips();
+      });
+    } else { prefs.notify = false; savePrefs(); syncChips(); }
+  });
+  el("btnTest").addEventListener("click", function () {
+    var tf = OPERATE[M.sel] ? M.sel : "5m";
+    var st = M.T[tf] || {};
+    var snap = st.snap || M.snap;
+    var side = snap ? (snap.long.score >= snap.short.score ? "long" : "short") : "long";
+    var price = (st.snap && st.snap.price) || M.price || (snap ? snap.price : 0);
+    var atrVal = snap ? snap.atr : price * 0.004;
+    var prob = probsFrom(st.stats || M.stats);
+    var demo = buildPlan(side, price, atrVal, prob, st.mult || M.riskMult);
+    if (!M.T[tf]) M.T[tf] = { lock: null };
+    M.T[tf].plan = demo;
+    pushTrigger(tf, side, snap ? (side === "long" ? snap.long.score : snap.short.score) : 6, demo, true);
+    renderPlan();
+  });
+  el("btnClear").addEventListener("click", function () {
+    M.feed = [];
+    for (var t = 0; t < TFS.length; t++) if (M.T[TFS[t]]) M.T[TFS[t]].lock = null;
+    saveFeed(); renderFeed(); renderVerdict(); renderQuality(); renderRisk();
+  });
+
+  /* ---------------- configuração de saldo, risco e eventos ---------------- */
+  var cfgSave = el("cfgSave");
+  if (cfgSave) cfgSave.addEventListener("click", function () {
