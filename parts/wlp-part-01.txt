@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WLP · Terminal</title>
+<meta name="description" content="WLP: análise multicamadas em BTC/USDT — contexto de 5m, entrada de 1m com order flow e confirmação estatística.">
+<meta name="theme-color" content="#04060a">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23070b11'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23e8b04a'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%234fe0ff'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* ============ base ============ */
+:root{
+  --void:#04060a; --void2:#070b11; --panel:#0a1018;
+  --line:rgba(126,172,203,.14); --line-strong:rgba(126,172,203,.26);
+  --gold:#e8b04a; --gold2:#ffd98a; --cyan:#4fe0ff; --cyan2:#a9f2ff; --red:#ff4d5e;
+  --text:#e9f0f7; --muted:#8b98aa; --muted2:#67748a;
+  --max:1240px; --radius:16px;
+  --mono:"JetBrains Mono",ui-monospace,monospace;
+  --display:"Chakra Petch","Inter",sans-serif;
+}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{
+  margin:0;background:var(--void);color:var(--text);
+  font-family:"Inter",system-ui,-apple-system,sans-serif;
+  font-size:16px;line-height:1.6;letter-spacing:.002em;
+  overflow-x:hidden;-webkit-font-smoothing:antialiased;
+}
+body::before{
+  content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+  background-image:linear-gradient(rgba(96,152,190,.055) 1px,transparent 1px),
+                   linear-gradient(90deg,rgba(96,152,190,.055) 1px,transparent 1px);
+  background-size:78px 78px;
+  -webkit-mask-image:radial-gradient(ellipse 80% 60% at 50% 0%,#000 5%,transparent 78%);
+          mask-image:radial-gradient(ellipse 80% 60% at 50% 0%,#000 5%,transparent 78%);
+}
+body::after{
+  content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+  background:radial-gradient(900px 520px at 82% -8%,rgba(20,120,150,.20),transparent 62%),
+             radial-gradient(700px 480px at 8% 6%,rgba(160,60,30,.16),transparent 60%);
+}
+main,footer,header{position:relative;z-index:1}
+a{color:inherit;text-decoration:none}
+img{max-width:100%;display:block}
+::selection{background:rgba(79,224,255,.28);color:#fff}
+.wrap{width:100%;max-width:var(--max);margin-inline:auto;padding-inline:clamp(20px,4vw,40px)}
+section[id]{scroll-margin-top:92px}
+/* ============ type ============ */
+h1,h2,h3,h4{font-family:var(--display);font-weight:600;line-height:1.05;margin:0;letter-spacing:-.015em}
+h1{font-size:clamp(2.5rem,5.6vw,4.5rem);font-weight:700;letter-spacing:-.03em}
+h2{font-size:clamp(2rem,3.6vw,3.05rem);letter-spacing:-.028em}
+h3{font-size:1.22rem;letter-spacing:-.01em}
+p{margin:0}
+.lede{color:var(--muted);font-size:clamp(1rem,1.25vw,1.115rem);line-height:1.7;font-weight:300}
+.t-gold{color:var(--gold2)}
+.eyebrow{
+  display:inline-flex;align-items:center;gap:.7rem;
+  font-family:var(--mono);font-size:.68rem;letter-spacing:.3em;text-transform:uppercase;
+  color:var(--cyan);margin-bottom:1.5rem;
+}
+.eyebrow::before{content:"";width:26px;height:1px;background:linear-gradient(90deg,transparent,var(--cyan))}
+/* ============ nav ============ */
+.nav{
+  position:fixed;top:0;left:0;right:0;z-index:60;
+  border-bottom:1px solid transparent;transition:background .3s,border-color .3s,backdrop-filter .3s;
+}
+.nav.scrolled{background:rgba(5,8,12,.78);backdrop-filter:blur(16px) saturate(140%);border-bottom-color:var(--line)}
+.nav-in{display:flex;align-items:center;gap:2rem;height:72px}
+.brand{display:flex;align-items:center;gap:.7rem;flex-shrink:0}
+.brand .mark{width:34px;height:34px;filter:drop-shadow(0 0 10px rgba(79,224,255,.35))}
+.brand-name{font-family:var(--display);font-weight:700;font-size:1.32rem;letter-spacing:.14em;line-height:1}
+.brand-sub{display:block;font-family:var(--mono);font-size:.53rem;letter-spacing:.32em;color:var(--muted2);margin-top:5px;text-transform:uppercase}
+.nav-cta{display:flex;align-items:center;gap:.6rem;margin-left:1rem}
+/* hero stats */
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;margin-top:clamp(36px,5vw,60px);
+  border-top:1px solid var(--line);background:linear-gradient(90deg,transparent,var(--line),transparent);background-size:100% 1px;background-repeat:no-repeat}
+/* ============ sections ============ */
+.section{padding:clamp(76px,9vw,124px) 0;position:relative}
+.sec-head{display:grid;grid-template-columns:1.15fr .85fr;gap:clamp(24px,5vw,72px);align-items:end;margin-bottom:clamp(40px,5vw,64px)}
+.sec-head p{max-width:420px;justify-self:end}
+.sec-head h2{max-width:16ch}
+/* arsenal */
+.card{
+  position:relative;padding:30px 28px 32px;border-radius:var(--radius);
+  border:1px solid var(--line);overflow:hidden;
+  background:linear-gradient(158deg,rgba(19,30,43,.92),rgba(7,11,17,.96));
+  transition:border-color .3s,box-shadow .35s,transform .18s ease;
+  transform-style:preserve-3d;
+}
+.card::before{
+  content:"";position:absolute;inset:0;opacity:0;transition:opacity .4s;pointer-events:none;
+  background:radial-gradient(420px 220px at var(--mx,50%) var(--my,0%),rgba(79,224,255,.13),transparent 70%);
+}
+.card:hover{border-color:rgba(110,200,230,.42);box-shadow:0 26px 60px -34px rgba(0,0,0,.95),0 0 0 1px rgba(79,224,255,.08) inset}
+.card:hover::before{opacity:1}
+.card h3{margin-bottom:.7rem}
+.card p{color:var(--muted);font-size:.925rem;line-height:1.65;font-weight:300}
+.card-foot{margin-top:1.35rem;padding-top:1rem;border-top:1px solid var(--line);font-family:var(--mono);font-size:.64rem;letter-spacing:.14em;text-transform:uppercase;color:var(--muted2);display:flex;justify-content:space-between;gap:1rem}
+.card-foot b{color:var(--cyan2);font-weight:500}
+/* footer */
+footer{border-top:1px solid var(--line);background:rgba(4,7,11,.9);padding:clamp(52px,6vw,76px) 0 0}
+/* ============ responsive ============ */
+@media (max-width:1080px){
+  .sec-head{grid-template-columns:1fr;align-items:start}
+  .sec-head p{justify-self:start}
+}
+@media (max-width:820px){
+  .stats{grid-template-columns:repeat(2,1fr)}
+}
+@media (max-width:560px){
+  .brand-sub{display:none}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+}
+/* ================= APP WLP · módulos ================= */
+.appnav{
+  position:sticky; top:72px; margin-top:72px; z-index:60;
+  border-top:1px solid rgba(255,255,255,.06);
+  border-bottom:1px solid rgba(255,255,255,.08);
+  background:rgba(6,8,11,.86);
+  backdrop-filter:blur(14px) saturate(1.1);
+}
+.appnav .inner{max-width:1240px;margin:0 auto;display:flex;align-items:stretch;overflow-x:auto;scrollbar-width:none}
+.appnav .inner::-webkit-scrollbar{display:none}
+.appnav a{
+  position:relative;flex:0 0 auto;display:flex;flex-direction:column;gap:4px;
+  padding:11px 20px 12px;text-decoration:none;color:#cfd8e4;
+  border-left:1px solid rgba(255,255,255,.06);transition:.18s;
+}
+.appnav a:first-child{border-left:0}
+.appnav a i{font:600 9px/1 "JetBrains Mono",ui-monospace,monospace;letter-spacing:.18em;color:rgba(232,176,74,.62);font-style:normal}
+.appnav a span{font:600 10.5px/1 Inter,system-ui,sans-serif;letter-spacing:.19em;text-transform:uppercase;white-space:nowrap}
+.appnav a:hover{background:rgba(255,255,255,.04);color:#fff}
+.appnav a.on{color:#fff;background:rgba(79,224,255,.06)}
+.appnav a.on i{color:#4fe0ff}
+.appnav a.on::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;
+  background:linear-gradient(90deg,rgba(79,224,255,.9),rgba(232,176,74,.9))}
+.app-section{padding:76px 0}
+.app-card{
+  border:1px solid rgba(255,255,255,.09);border-radius:16px;
+  background:linear-gradient(180deg,rgba(18,23,31,.9),rgba(11,14,20,.92));
+  overflow:hidden;
+}
+.card-head{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid rgba(255,255,255,.06)}
+.card-head h3{margin:0;font:600 10px/1 "JetBrains Mono",ui-monospace,monospace;letter-spacing:.2em;text-transform:uppercase;color:#8a97a8}
+.card-head > span{margin-left:auto;font:600 10px/1 "JetBrains Mono",monospace;letter-spacing:.12em;color:rgba(232,176,74,.85)}
+.card-foot{display:flex;gap:8px;flex-wrap:wrap;padding:12px 16px;border-top:1px solid rgba(255,255,255,.06)}
+.chip{font:600 11px/1 Inter,sans-serif;letter-spacing:.05em;padding:9px 12px;border-radius:9px;cursor:pointer;
+  border:1px solid rgba(255,255,255,.11);background:rgba(255,255,255,.04);color:#cfd8e4;transition:.16s}
+.chip:hover{background:rgba(255,255,255,.08);color:#fff}
+.chip.on{border-color:rgba(79,224,255,.45);background:rgba(79,224,255,.1);color:#bdeeff}
+/* veredito */
+.verdict{padding:24px;display:flex;align-items:center;gap:20px;flex-wrap:wrap;position:relative;overflow:hidden}
+.verdict::after{content:"";position:absolute;inset:auto 0 0 0;height:2px;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.14),transparent)}
+.verdict .k{font:600 9.5px/1 "JetBrains Mono",monospace;letter-spacing:.2em;text-transform:uppercase;color:#8a97a8}
+.verdict h3{margin:9px 0 0;font-size:clamp(21px,2.6vw,30px);line-height:1.06;letter-spacing:-.02em}
+.verdict p{margin:9px 0 0;color:#8a97a8;font-size:13.5px;max-width:44ch;line-height:1.55}
+.verdict .score{margin-left:auto;text-align:right}
+.verdict .score b{display:block;font:700 34px/1 "JetBrains Mono",monospace}
+.verdict .score span{display:block;margin-top:6px;font:600 9.5px/1.4 "JetBrains Mono",monospace;letter-spacing:.14em;text-transform:uppercase;color:#8a97a8}
+.verdict .score em{display:block;margin-top:8px;font:600 10px/1 "JetBrains Mono",monospace;letter-spacing:.1em;color:#5f6b7a;font-style:normal}
+.verdict.buy h3,.verdict.buy .score b{color:#35e0a1}
+.verdict.sell h3,.verdict.sell .score b{color:#ff5d73}
+/* feed */
+.feed{padding:10px;display:grid;gap:8px;max-height:318px;overflow:auto}
+.feed-empty{padding:34px 14px;text-align:center;color:#5f6b7a;font-size:12.5px;line-height:1.6}
+.trg{border:1px solid rgba(255,255,255,.07);border-left:3px solid #4fe0ff;border-radius:11px;padding:11px 13px;background:rgba(255,255,255,.02)}
+.trg.buy{border-left-color:#35e0a1}
+.trg.sell{border-left-color:#ff5d73}
+.trg.test{border-left-color:#e8b04a}
+.trg .top{display:flex;align-items:baseline;gap:10px}
+.trg .dir{font:800 11.5px/1 "JetBrains Mono",monospace;letter-spacing:.12em;color:#8a97a8}
+.trg.buy .dir{color:#35e0a1}
+.trg.sell .dir{color:#ff5d73}
+.trg.test .dir{color:#ffd98a}
+.trg .px{margin-left:auto;font:600 14px/1 "JetBrains Mono",monospace}
+.trg .meta{margin-top:7px;display:flex;gap:12px;font:500 10px/1 "JetBrains Mono",monospace;color:#66717f;letter-spacing:.06em}
+.rule-note{margin-top:16px;border:1px dashed rgba(232,176,74,.26);border-radius:14px;padding:15px 18px;
+  background:rgba(232,176,74,.045);font-size:12.5px;color:#b9c3cf;line-height:1.7}
+.rule-note b{color:#ffd98a}
+.rule-note s{color:#7c8695}
+/* diário */
+.dy-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 14px 0}
+.dy-sep{width:1px;height:20px;background:rgba(255,255,255,.1);margin:0 4px}
+.dy-wrap{overflow:auto;max-height:520px}
+.dy-table td,.dy-table th{white-space:nowrap;padding:9px 12px}
+.dy-table td.dy-set{white-space:normal;min-width:190px;font-size:11px;line-height:1.5;color:#9aa7b6}
+.dy-table td small{color:#67748a}
+.dy-b{padding:5px 8px;font-size:10px}
+/* gráfico */
+.chart-card{margin-top:30px}
+.tf-switch{display:flex;gap:6px;margin-left:auto}
+.tf-switch button{font:600 10.5px/1 "JetBrains Mono",monospace;letter-spacing:.08em;padding:7px 11px;border-radius:8px;
+  border:1px solid rgba(255,255,255,.1);background:transparent;color:#8a97a8;cursor:pointer}
+.tf-switch button.on{color:#fff;border-color:rgba(79,224,255,.45);background:rgba(79,224,255,.09)}
+#priceChart{display:block;width:100%;height:460px;cursor:crosshair;touch-action:pan-y;background:#0a0e13}
+.chart-legend{display:flex;align-items:center;gap:18px;padding:12px 18px;border-top:1px solid rgba(255,255,255,.06);
+  font:500 10px/1 "JetBrains Mono",monospace;letter-spacing:.1em;color:#7c8695;flex-wrap:wrap}
+.chart-legend .lg{display:inline-flex;align-items:center;gap:7px;text-transform:uppercase}
+.chart-legend .lg::before{content:"";width:14px;height:2px;border-radius:2px;background:currentColor}
+.chart-legend .e21{color:#4fe0ff}
+.chart-legend .e55{color:#e8b04a}
+.chart-legend .vol{color:#5f6b7a}
+.chart-legend #chartMeta{margin-left:auto}
+/* confluência */
+table.conf{width:100%;border-collapse:collapse;font-size:13px}
+table.conf th,table.conf td{padding:12px 18px;border-bottom:1px solid rgba(255,255,255,.055);text-align:left}
+table.conf thead th{font:600 9px/1 "JetBrains Mono",monospace;letter-spacing:.16em;text-transform:uppercase;color:#8a97a8}
+table.conf td.c,table.conf th.c{text-align:center;width:78px;font-family:"JetBrains Mono",monospace;font-size:12px}
+table.conf tr:last-child td{border-bottom:0}
+table.conf .nm{color:#c6d0dc}
+table.conf .nm small{display:block;color:#66717f;font-size:11px;margin-top:3px}
+table.conf .val{font:500 11.5px/1.4 "JetBrains Mono",monospace;color:#8a97a8}
+.yes{color:#35e0a1}
+.nope{color:#4c5563}
+table.conf tfoot td{padding:14px 18px;font:600 10px/1 "JetBrains Mono",monospace;letter-spacing:.12em;text-transform:uppercase;color:#8a97a8;border-top:1px solid rgba(255,255,255,.08)}
+table.conf tfoot b{font-size:15px}
+/* padrões */
+.pattern-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;margin-top:26px}
+.pat{border:1px solid rgba(255,255,255,.075);border-radius:13px;padding:15px 16px;background:rgba(255,255,255,.018)}
+.pat .bias{font:800 9.5px/1 "JetBrains Mono",monospace;letter-spacing:.16em;text-transform:uppercase;color:#8a97a8}
+.pat.up .bias{color:#35e0a1}
+.pat.down .bias{color:#ff5d73}
+.pat.neutral .bias{color:#e8b04a}
+.pat h4{margin:9px 0 0;font-size:15px;font-weight:600;letter-spacing:-.01em}
+.pat .meta{margin-top:8px;font:500 10.5px/1.5 "JetBrains Mono",monospace;color:#66717f}
+.pat .bar{margin-top:11px;height:3px;border-radius:3px;background:rgba(255,255,255,.07);overflow:hidden}
+.pat .bar i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,#4fe0ff,#e8b04a)}
+/* indicadores */
+.ind-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-top:26px}
+.ind{border:1px solid rgba(255,255,255,.075);border-radius:13px;padding:16px 17px;background:rgba(255,255,255,.018)}
+.ind .lbl{font:600 9.5px/1 "JetBrains Mono",monospace;letter-spacing:.16em;text-transform:uppercase;color:#8a97a8}
+.ind b{display:block;margin-top:11px;font:600 21px/1 "JetBrains Mono",monospace;letter-spacing:-.02em}
+.ind small{display:block;margin-top:8px;font:500 10.5px/1.5 "JetBrains Mono",monospace;color:#66717f;letter-spacing:.04em}
+.ind.up b{color:#35e0a1}
+.ind.down b{color:#ff5d73}
+/* metodologia */
+.method{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px;margin-top:28px}
+.method .m{border:1px solid rgba(255,255,255,.075);border-radius:14px;padding:18px 19px;background:rgba(255,255,255,.018)}
+.method .m h4{margin:0 0 10px;font:600 10px/1 "JetBrains Mono",monospace;letter-spacing:.18em;text-transform:uppercase;color:#ffd98a}
+.method .m p{margin:0;color:#a8b3c1;font-size:13px;line-height:1.7}
+.method .m ul{margin:0;padding-left:16px;color:#a8b3c1;font-size:13px;line-height:1.85}
+.nav-in .nav-cta{margin-left:auto}
+section[id]{scroll-margin-top:120px}
+/* plano do gatilho */
+.plan-card{margin-top:16px}
+.plan-rows{padding:4px 0}
+.plan-row{display:grid;grid-template-columns:96px 152px 92px 1fr 126px;gap:12px;align-items:center;
+  padding:11px 18px;border-bottom:1px solid rgba(255,255,255,.05);font-size:13px}
+.plan-row:last-child{border-bottom:0}
+.pk{font:600 9.5px/1 "JetBrains Mono",monospace;letter-spacing:.16em;text-transform:uppercase;color:#8a97a8}
+.pv{font:600 15px/1 "JetBrains Mono",monospace;letter-spacing:-.01em}
+.pd{font:500 11.5px/1 "JetBrains Mono",monospace;color:#7c8695}
+.pn{color:#66717f;font-size:11.5px;line-height:1.4}
+.pp{display:flex;align-items:center;gap:8px;font:600 12px/1 "JetBrains Mono",monospace;color:#cfd8e4}
+.pp.muted{color:#4c5563;justify-content:flex-end}
+.pp i{display:block;flex:1;height:4px;border-radius:4px;background:rgba(255,255,255,.08);overflow:hidden}
+.pp i b{display:block;height:100%;border-radius:4px;background:linear-gradient(90deg,#4fe0ff,#35e0a1)}
+.plan-row.stop .pv{color:#ff5d73}
+.plan-row.stop .pp{color:#ff9aa8}
+.plan-row.stop .pp i b{background:linear-gradient(90deg,#ff8fa0,#ff5d73)}
+.plan-row.target .pv{color:#35e0a1}
+.plan-row.entry .pv{color:#fff}
+.plan-stats{padding:14px 18px;border-top:1px solid rgba(255,255,255,.07);font-size:12px;color:#8a97a8;line-height:1.7}
+.plan-stats b{color:#e8eef6}
+.plan-stats .stat-line{display:flex;gap:16px;flex-wrap:wrap;margin-top:8px}
+.plan-stats em{font-style:normal;font:500 10.5px/1 "JetBrains Mono",monospace;letter-spacing:.06em;color:#7c8695}
+.plan-stats em b{color:#bdeeff}
+.plan-empty{padding:26px 18px;text-align:center;color:#5f6b7a;font-size:12.5px;line-height:1.7}
+.plan-side{font:700 11px/1 "JetBrains Mono",monospace;letter-spacing:.14em;color:#8a97a8}
+.plan-side.buy{color:#35e0a1}
+.plan-side.sell{color:#ff5d73}
+.plan-ctx{padding:12px 18px 0;font:500 10px/1.7 "JetBrains Mono",monospace;letter-spacing:.07em;color:#7c8695;text-transform:uppercase}
+.plan-ctx b{color:#bdeeff;font-weight:600}
+@media (max-width:700px){
+  .plan-row{grid-template-columns:78px 1fr 74px;row-gap:7px}
+  .pn{display:none}
+  .pp{grid-column:1/-1}
+}
+/* minutagens */
+
+.trg-card{padding:22px 24px;margin-bottom:16px;border:1px solid rgba(255,255,255,.1);position:relative;overflow:hidden}
+.trg-card.buy{border-color:rgba(53,224,161,.6);background:linear-gradient(180deg,rgba(53,224,161,.1),rgba(53,224,161,.02))}
+.trg-card.sell{border-color:rgba(255,93,115,.6);background:linear-gradient(180deg,rgba(255,93,115,.1),rgba(255,93,115,.02))}
+.trg-top{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+.trg-dir{font:800 clamp(28px,5vw,44px)/1 "JetBrains Mono",monospace;letter-spacing:-.01em;color:#8a97a8}
+.trg-card.buy .trg-dir{color:#35e0a1}.trg-card.sell .trg-dir{color:#ff5d73}
+.trg-tf{font:700 12px/1 "JetBrains Mono",monospace;letter-spacing:.14em;color:#8a97a8;text-transform:uppercase}
+.trg-pct{margin-left:auto;text-align:right}
+.trg-pct b{display:block;font:700 30px/1 "JetBrains Mono",monospace;color:#fff}
+.trg-pct em{display:block;margin-top:5px;font:600 9.5px/1 "JetBrains Mono",monospace;letter-spacing:.16em;text-transform:uppercase;color:#8a97a8;font-style:normal}
+.trg-nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:18px}
+.trg-nums:empty{display:none}
+.trg-nums .n{padding:12px 14px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07)}
+.trg-nums .n span{display:block;font:600 9.5px/1 "JetBrains Mono",monospace;letter-spacing:.16em;text-transform:uppercase;color:#8a97a8}
+.trg-nums .n b{display:block;margin-top:8px;font:700 clamp(16px,2.6vw,24px)/1 "JetBrains Mono",monospace;color:#fff}
+.trg-nums .n i{display:block;margin-top:6px;font:600 11px/1 "JetBrains Mono",monospace;font-style:normal;color:#8a97a8}
+.trg-nums .stop b{color:#ff5d73}.trg-nums .alvo b{color:#35e0a1}
+.trg-note{margin-top:14px;font-size:13px;line-height:1.5;color:#8a97a8}
+.tf-pill.weak span{opacity:.6}
+@media(max-width:560px){.trg-nums{gap:6px}.trg-nums .n{padding:10px 8px;min-width:0}.trg-nums .n b{font-size:14px}.trg-card{padding:18px 16px}}
+.tf-strip{flex:0 0 100%;display:flex;gap:8px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid rgba(255,255,255,.07)}
+.tf-pill{display:flex;align-items:center;gap:7px;padding:7px 11px;border-radius:9px;cursor:pointer;
+  border:1px solid rgba(255,255,255,.09);background:rgba(255,255,255,.02);
+  font:600 11px/1 "JetBrains Mono",monospace;letter-spacing:.1em;color:#8a97a8;transition:border-color .15s,background .15s}
+.tf-pill b{font-weight:700;color:#cfd8e4}
+.tf-pill span{font-weight:500;font-size:10px;color:#66717f}
+.tf-pill.op{border-color:rgba(79,224,255,.34)}
+.tf-pill.op b{color:#bdeeff}
+.tf-pill.on{border-color:rgba(232,176,74,.62);background:rgba(232,176,74,.1)}
+.tf-pill.on b{color:#fff2d6}
+.tf-pill.strong.buy{border-color:rgba(53,224,161,.7);background:rgba(53,224,161,.12)}
+.tf-pill.strong.buy b,.tf-pill.strong.buy span{color:#7cf0c4}
+.tf-pill.strong.sell{border-color:rgba(255,93,115,.7);background:rgba(255,93,115,.12)}
+.tf-pill.strong.sell b,.tf-pill.strong.sell span{color:#ff9aa8}
+.trg .tfv{font:700 9.5px/1 "JetBrains Mono",monospace;letter-spacing:.1em;padding:3px 6px;border-radius:5px;
+  background:rgba(255,255,255,.07);color:#cfd8e4}
+.trg.buy .tfv{background:rgba(53,224,161,.16);color:#7cf0c4}
+.trg.sell .tfv{background:rgba(255,93,115,.16);color:#ff9aa8}
+.trg .op,.trg .ctx{margin-left:auto;font:600 8.5px/1 "JetBrains Mono",monospace;letter-spacing:.14em;
+  text-transform:uppercase;padding:3px 6px;border-radius:5px}
+.trg .op{background:rgba(232,176,74,.18);color:#f3d9a6}
+.trg .ctx{color:#5f6b7a}
+.trg .meta .px{color:#cfd8e4}
+@media (max-width:560px){
+  .tf-strip{gap:6px}
+  .tf-pill{padding:6px 9px;font-size:10px}
+}
+.tf-pill.op::after{content:"";width:5px;height:5px;border-radius:50%;background:#4fe0ff;opacity:.75}
+
+/* ============ áreas (uma por vez) ============ */
+.appnav{margin-top:72px}
+.appnav .inner{position:relative}
+.app-section{position:relative;z-index:1;padding:48px 0 72px;min-height:calc(100vh - 140px)}
+.app-section[hidden]{display:none}
+.area-body > *:first-child{margin-top:30px}
+.nav-cta .tf-switch{margin:0}
+.area-body .card-foot{justify-content:flex-start}
+.method .m p + h4{margin-top:18px}
+@media (max-width:700px){
+  .nav-in{gap:.8rem}
+  .nav .brand-sub,.nav .brand-name,#btnDownload{display:none}
+  .tf-switch button{padding:7px 8px}
+  table.conf th,table.conf td{padding:10px 8px}
+  table.conf td.c,table.conf th.c{width:44px}
+  table.conf thead th,table.conf th.c{font-size:8.5px;letter-spacing:.04em}
+}
+
+/* ============ ORDER FLOW ============ */
+.of-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 18px;
+  border-bottom:1px solid rgba(255,255,255,.06);
+  font:500 10px/1.4 "JetBrains Mono",monospace;letter-spacing:.1em;color:#7c8695;text-transform:uppercase}
+.of-dot{width:7px;height:7px;border-radius:50%;background:#4c5563;box-shadow:0 0 0 3px rgba(255,255,255,.04);flex:0 0 auto}
+.of-dot.on{background:#35e0a1;box-shadow:0 0 10px rgba(53,224,161,.75)}
+.of-dot.off{background:#ff5d73;box-shadow:0 0 10px rgba(255,93,115,.6)}
+.of-tag{padding:4px 8px;border-radius:7px;background:rgba(255,255,255,.05);color:#cfd8e4}
+.of-body{padding:16px}
+.of-split{display:grid;grid-template-columns:1.05fr .95fr;gap:16px;margin-top:16px}
+@media (max-width:920px){.of-split{grid-template-columns:1fr}}
+.of-ladder{padding:6px 0;max-height:388px;overflow:auto}
+.of-row{display:grid;grid-template-columns:88px 1fr 1fr 68px;gap:9px;align-items:center;padding:4px 16px;
+  font:500 10.5px/1.3 "JetBrains Mono",monospace;color:#9aa7b6}
+.of-row.head{color:#66717f;letter-spacing:.12em;text-transform:uppercase;font-size:9px;
+  border-bottom:1px solid rgba(255,255,255,.06);padding-bottom:7px;position:sticky;top:0;background:#0d1218}
+.of-row.poc{background:rgba(232,176,74,.1);color:#ffe6bb}
+.of-row .bar{height:5px;border-radius:3px;background:rgba(255,255,255,.05);overflow:hidden;display:block}
+.of-row .bar i{display:block;height:100%}
+.of-row .bar i.b{background:linear-gradient(90deg,#35e0a1,#7cf0c4)}
+.of-row .bar i.s{background:linear-gradient(90deg,#ff5d73,#ff9aa8)}
+.of-row .dv{text-align:right;font-weight:600;color:#8a97a8}
+.of-row .dv.up{color:#35e0a1}
+.of-row .dv.down{color:#ff5d73}
+.of-book{padding:6px 0;max-height:388px;overflow:auto}
+.of-brow{display:grid;grid-template-columns:84px 1fr 78px;gap:9px;align-items:center;padding:3px 16px;
+  font:500 10.5px/1.3 "JetBrains Mono",monospace}
+.of-brow .bar{height:6px;border-radius:3px;background:rgba(255,255,255,.04);overflow:hidden;display:block}
+.of-brow .bar i{display:block;height:100%}
+.of-brow.ask{color:#ff9aa8}
+.of-brow.ask .bar i{background:rgba(255,93,115,.55)}
+.of-brow.bid{color:#7cf0c4}
+.of-brow.bid .bar i{background:rgba(53,224,161,.55)}
+.of-brow.wall{color:#ffd98a;font-weight:700}
+.of-brow .q{text-align:right}
+.of-mid{padding:8px 16px;margin:5px 0;border-block:1px solid rgba(255,255,255,.07);
+  font:600 10.5px/1 "JetBrains Mono",monospace;color:#cfd8e4;display:flex;justify-content:space-between;letter-spacing:.06em}
+/* multicamadas */
+.layers{padding:6px 0}
+.layer{display:grid;grid-template-columns:64px 1fr;gap:14px;padding:13px 18px;border-bottom:1px solid rgba(255,255,255,.055)}
+.layer:last-child{border-bottom:0}
+.layer .tag{font:700 9.5px/1 "JetBrains Mono",monospace;letter-spacing:.16em;text-transform:uppercase;color:#8a97a8;padding-top:3px}
+.layer h4{margin:0;font-size:14px;font-weight:600;letter-spacing:-.01em;color:#dfe7f0}
+.layer p{margin:6px 0 0;color:#8a97a8;font-size:12.5px;line-height:1.6}
+.layer ul{margin:7px 0 0;padding-left:15px;color:#9aa7b6;font-size:12px;line-height:1.8}
+.layer ul li b{color:#cfd8e4;font-weight:600}
+.layer .ok{color:#35e0a1;font-weight:700}
+.layer .no{color:#4c5563}
+.layer.res{background:rgba(79,224,255,.045)}
+.layer.res h4{font-size:16px}
+.layer.buy .tag,.layer.buy h4{color:#35e0a1}
+.layer.sell .tag,.layer.sell h4{color:#ff5d73}
+.layer.blocked h4{color:#e8b04a}
+@media (max-width:700px){.layer{grid-template-columns:1fr;gap:6px}}
+.wf-table{width:100%;border-collapse:collapse;font-size:12px}
+.wf-table th,.wf-table td{padding:10px 18px;border-bottom:1px solid rgba(255,255,255,.055);text-align:left;
+  font:500 11.5px/1.4 "JetBrains Mono",monospace;color:#8a97a8}
+.wf-table thead th{font-size:9px;letter-spacing:.14em;text-transform:uppercase}
+.wf-table tbody tr:last-child td{border-bottom:0}
+.wf-table td b{color:#cfd8e4}
+.wf-table td .up{color:#35e0a1}
+.wf-table td .down{color:#ff5d73}
+/* ============ RISCO, QUALIDADE E NOTÍCIAS ============ */
+.sub-head{display:flex;align-items:center;gap:10px;margin:30px 0 10px;
+  font:600 9.5px/1 "JetBrains Mono",monospace;letter-spacing:.2em;text-transform:uppercase;color:#7c8695}
+.sub-head::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,rgba(255,255,255,.1),transparent)}
+.risk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-top:22px}
+.risk-body{padding:16px 18px;display:grid;gap:12px}
+.field{display:grid;gap:6px}
+.field span{font:600 9.5px/1 "JetBrains Mono",monospace;letter-spacing:.14em;text-transform:uppercase;color:#8a97a8}
+.field input,.field select,.news-add input,.news-add select{
+  font:500 13px/1 "JetBrains Mono",monospace;padding:10px 11px;border-radius:9px;
+  border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.035);color:#e9f0f7;outline:none;width:100%}
+.field input:focus,.news-add input:focus{border-color:rgba(79,224,255,.5)}
+.risk-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.risk-note{font:500 11px/1.6 "JetBrains Mono",monospace;color:#8a97a8;letter-spacing:.02em}
+.risk-note b{color:#bdeeff}
+.risk-note.block{border:1px dashed rgba(255,93,115,.4);border-radius:10px;padding:10px 12px;background:rgba(255,93,115,.06);color:#ffb3bd}
+.risk-note.block b{color:#ff8fa0}
+.quality-body{padding:0 0 6px}
+.news-body{padding:14px 16px;display:grid;gap:12px}
+.news-add{display:grid;grid-template-columns:1fr;gap:8px}
+@media (min-width:520px){.news-add{grid-template-columns:1.1fr .8fr}}
+.ev-list{display:grid;gap:6px;max-height:210px;overflow:auto}
+.ev-row{display:grid;grid-template-columns:86px 1fr 52px 20px;gap:8px;align-items:center;
+  font:500 11px/1.4 "JetBrains Mono",monospace;color:#9aa7b6;border:1px solid rgba(255,255,255,.06);
+  border-radius:8px;padding:7px 9px;background:rgba(255,255,255,.02)}
+.ev-row.hi{border-color:rgba(255,93,115,.28)}
+.ev-row b{color:#dfe7f0;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ev-row em{font-style:normal;color:#8a97a8;text-transform:uppercase;font-size:9px;letter-spacing:.1em}
+.ev-del{background:none;border:0;color:#66717f;font-size:15px;line-height:1;cursor:pointer;padding:0}
+.ev-del:hover{color:#ff8fa0}
+@media (max-width:700px){.ev-row{grid-template-columns:78px 1fr 44px 18px;font-size:10px}}
+/* histograma Monte Carlo */
+.histo{display:flex;align-items:flex-end;gap:4px;height:118px;padding-top:10px}
+.hcol{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;min-width:0}
+.hcol i{display:block;width:100%;min-height:2px;border-radius:3px 3px 0 0;background:linear-gradient(180deg,rgba(79,224,255,.85),rgba(42,125,153,.5))}
+.hcol span{font:500 8.5px/1 "JetBrains Mono",monospace;color:#66717f;white-space:nowrap}
+</style>
+</head><body>
+
+<!-- ================= TOPO ================= -->
+<header class="nav scrolled" id="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="#gatilho" aria-label="WLP">
+      <svg class="mark" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+        <circle cx="20" cy="20" r="18.2" stroke="rgba(232,176,74,.55)" stroke-width="1"/>
+        <circle cx="20" cy="20" r="12.6" stroke="rgba(79,224,255,.45)" stroke-width="1"/>
+        <path d="M20 6.4 32 28.4H8L20 6.4Z" stroke="rgba(255,217,138,.9)" stroke-width="1.2" stroke-linejoin="round"/>
+        <circle cx="20" cy="20" r="3.6" fill="#bff6ff"/>
+      </svg>
+      <span>
+        <span class="brand-name">WLP</span>
+        <span class="brand-sub">World Liquidity Protocol</span>
+      </span>
+    </a>
+    <div class="nav-cta">
+      <div class="tf-switch">
+            <button data-tf="1m" class="on">1m</button>
+            <button data-tf="5m">5m</button>
+            <button data-tf="15m">15m</button>
+            <button data-tf="30m">30m</button>
+            <button data-tf="1h">1h</button>
+          </div>
+      <button class="chip" id="btnDownload" title="Baixar este terminal em um único arquivo .html">Baixar .html</button>
+    </div>
+  </div>
+</header>
+
+<!-- ================= MENU DAS ÁREAS ================= -->
+<nav class="appnav" id="appnav" aria-label="Áreas do WLP">
+  <div class="inner">
+    <a href="#gatilho" data-sec="gatilho"><i>01</i><span>Operação</span></a>
+    <a href="#grafico" data-sec="grafico"><i>02</i><span>Gráfico</span></a>
+    <a href="#confluencia" data-sec="confluencia"><i>03</i><span>Confluência</span></a>
+    <a href="#padroes" data-sec="padroes"><i>04</i><span>Padrões</span></a>
+    <a href="#indicadores" data-sec="indicadores"><i>05</i><span>Indicadores</span></a>
+    <a href="#fluxo" data-sec="fluxo"><i>06</i><span>Order Flow</span></a>
+    <a href="#estrategias" data-sec="estrategias"><i>07</i><span>Estratégias</span></a>
+    <a href="#diario" data-sec="diario"><i>08</i><span>Diário</span></a>
+    <a href="#metodologia" data-sec="metodologia"><i>09</i><span>Metodologia</span></a>
+    <a href="#priceaction" data-sec="priceaction"><i>10</i><span>Price Action</span></a>
+    <a href="#inteligencia" data-sec="inteligencia"><i>11</i><span>Inteligência</span></a>
+    <a href="#aprendizado" data-sec="aprendizado"><i>12</i><span>Aprendizado</span></a>
+    <a href="#validacao" data-sec="validacao"><i>13</i><span>Validação</span></a>
+    <a href="#agentes" data-sec="agentes"><i>14</i><span>Agentes</span></a>
+    <a href="#sistema" data-sec="sistema"><i>15</i><span>Sistema</span></a>
+  </div>
+</nav>
+
+<main>
+  <section class="app-section" id="gatilho">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow">01 · Operação</span>
+          <h2>Um gatilho,<br><span class="t-gold">só quando é forte</span>.</h2>
+        </div>
+        <p class="lede ">Gatilho de <b>compra ou venda</b> com stop e alvo, só em <b>1m e 5m</b>, e só quando a <b>chance da operação</b> e a <b>confirmação</b> ficam entre <b>70% e 100%</b>. Os gatilhos publicados aparecem logo aqui embaixo.</p>
+      </div>
+
+      <div class="area-body">
+      <div class="app-card trg-card wait" id="trgCard">
+        <div class="trg-top">
+          <span class="trg-dir" id="trgDir">AGUARDAR</span>
+          <span class="trg-tf" id="trgTf">—</span>
+          <span class="trg-pct"><b id="trgPct">—</b><em>chance</em></span>
+        </div>
+        <div class="trg-nums" id="trgNums"></div>
+        <div class="trg-note" id="trgNote">Conectando ao feed da Binance…</div>
+        <div class="trg-note" id="trgIq"></div>
+      </div>
+      <div class="app-card" id="feedCard" style="margin-bottom:14px">
+          <div class="card-head"><h3>Gatilhos publicados</h3><span id="feedCount">0</span></div>
+          <div class="feed" id="feed"><div class="feed-empty">Nenhum gatilho registrado.<br>Só 1m e 5m publicam gatilho. 15m, 30m e 1h rodam como contexto.</div>
+          </div>
+          <div class="card-foot">
+            <button class="chip on" id="btnSound">Som</button>
+            <button class="chip" id="btnNotify">Notificação</button>
+            <button class="chip" id="btnTest">Testar alerta</button>
+            <button class="chip" id="btnClear">Limpar</button>
+          </div>
+        </div>
+      <div class="app-card verdict" id="verdictCard">
+          <div>
+            <span class="k">Leitura do motor</span>
+            <h3 id="verdictTitle">Aguardando confirmação</h3>
+            <p id="verdictWhy">Conectando ao feed da Binance…</p>
+          </div>
+          <div class="score">
+            <b id="verdictScore">—</b>
+            <span id="verdictSide">sem lado definido</span>
+            <em id="verdictClock">—</em>
+          </div>
+          <div class="tf-strip" id="tfStrip"></div>
+        </div>
+
+      <div class="app-card plan-card" id="layerCard">
+        <div class="card-head">
+          <h3>Análise multicamadas</h3>
+          <span class="plan-side" id="layerSide">—</span>
+        </div>
+        <div class="layers" id="layerBody">
+          <div class="layer"><span class="tag">5M</span><div><h4>Contexto</h4><p>Carregando candles de 1m e 5m…</p></div></div>
+        </div>
+        <div class="plan-stats" id="layerFoot">5M dá o contexto · 1M dá a entrada · a estatística confirma. O sinal só sai quando as três camadas concordam.</div>
+      </div>
+
+      <div class="rule-note">
+        <b>Níveis só no gatilho forte.</b> Stop e os três alvos aparecem apenas quando a confirmação fecha as condições de <b>1m ou 5m</b> —
+        fora disso o WLP não publica plano nenhum. 15m, 30m e 1h não geram alerta: entram como direção e aparecem na linha de contexto do plano.
+        Cada nível traz a distância em % e a probabilidade histórica de ser atingido antes do stop.
+      </div>
+      </div>
+    </div>
+
+  <!-- ÁREA OPERAÇÃO: plano, proteção e alertas -->
+  <div class="op-bloco">
+    <div class="wrap">
+      <div class="area-body">
+      <div class="sub-head">Plano do gatilho · entrada, stop e três alvos</div>
+      <div class="app-card plan-card idle" id="planCard">
+        <div class="card-head">
+          <h3>Plano do gatilho</h3>
+          <span class="plan-side" id="planSide">—</span>
+        </div>
+        <div class="plan-rows" id="planRows">
+          <div class="plan-empty">Nenhum gatilho forte agora.<br>O plano com stop e 3 alvos é publicado apenas na confirmação.</div>
+        </div>
+        <div class="plan-ctx" id="planCtx"></div>
+        <div class="plan-stats" id="planStats"></div>
+      </div>
+      </div>
+    </div>
+  
+  </div>
+
+  <!-- ================= PROTEÇÃO DE CAPITAL ================= -->
+  <div class="op-bloco" id="riscoBloco">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
