@@ -1,0 +1,616 @@
+    prefs.saldo = num(el("cfgSaldo") && el("cfgSaldo").value, prefs.saldo);
+    prefs.risco = Math.min(5, Math.max(0.1, num(el("cfgRisco") && el("cfgRisco").value, prefs.risco)));
+    prefs.maxDia = num(el("cfgMaxDia") && el("cfgMaxDia").value, prefs.maxDia);
+    prefs.maxSeq = Math.round(num(el("cfgMaxSeq") && el("cfgMaxSeq").value, prefs.maxSeq));
+    prefs.news = !(el("cfgNews") && el("cfgNews").value === "0");
+    savePrefs();
+    renderRisk(); renderPlan(); renderQuality(); renderNews(); renderIndicators();
+  });
+  var evAdd = el("evAdd");
+  if (evAdd) evAdd.addEventListener("click", function () {
+    var when = el("evWhen") ? el("evWhen").value : "";
+    var t = when ? new Date(when).getTime() : 0;
+    if (!t || !isFinite(t)) return;
+    EV.push({ t: t, imp: (el("evImp") && el("evImp").value) || "alta",
+      title: (((el("evTitle") && el("evTitle").value) || "evento") + "").slice(0, 60) });
+    saveEvents(); renderNews(); renderRisk();
+  });
+  var evListBox = el("evList");
+  if (evListBox) evListBox.addEventListener("click", function (e) {
+    var b = e.target.closest ? e.target.closest("[data-ev]") : null;
+    if (!b) return;
+    EV.splice(+b.getAttribute("data-ev"), 1);
+    saveEvents(); renderNews(); renderRisk();
+  });
+
+  /* baixa a própria página como WLP.html, de qualquer caminho em que esteja hospedada */
+  el("btnDownload").addEventListener("click", function () {
+    var name = "WLP.html";
+    function save(href, revoke) {
+      var a = document.createElement("a");
+      a.href = href;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      if (revoke) setTimeout(function () { URL.revokeObjectURL(href); }, 5000);
+    }
+    fetch(location.href, { cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
+      .then(function (txt) {
+        save(URL.createObjectURL(new Blob([txt], { type: "text/html;charset=utf-8" })), true);
+      })
+      .catch(function () {
+        save(location.href, false);
+      });
+  });
+
+  function syncTfButtons() {
+    Array.prototype.forEach.call(document.querySelectorAll(".tf-switch button"), function (x) {
+      x.classList.toggle("on", x.getAttribute("data-tf") === M.sel);
+    });
+    var lbl = el("chartTfLabel");
+    if (lbl) lbl.textContent = M.sel;
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll(".tf-switch button"), function (b) {
+    b.addEventListener("click", function () {
+      selectTf(b.getAttribute("data-tf"));
+      syncTfButtons();
+    });
+  });
+
+  var strip = el("tfStrip");
+  if (strip) {
+    strip.addEventListener("click", function (e) {
+      var b = e.target.closest ? e.target.closest(".tf-pill") : null;
+      if (!b) return;
+      selectTf(b.getAttribute("data-tf"));
+      syncTfButtons();
+    });
+  }
+
+  /* ---------------- áreas: uma de cada vez ---------------- */
+  var navLinks = Array.prototype.slice.call(document.querySelectorAll(".appnav a[data-sec]"));
+  var areas = navLinks.map(function (a) { return a.getAttribute("data-sec"); });
+  function showArea() {
+    var id = location.hash.slice(1);
+    if (areas.indexOf(id) < 0) id = areas[0];
+    areas.forEach(function (name) { var box = el(name); if (box) box.hidden = name !== id; });
+    navLinks.forEach(function (a) {
+      var on = a.getAttribute("data-sec") === id;
+      a.classList.toggle("on", on);
+      if (on) {
+        a.setAttribute("aria-current", "page");
+        var bar = a.parentNode;
+        bar.scrollLeft = a.offsetLeft - bar.offsetLeft - (bar.clientWidth - a.offsetWidth) / 2;
+      } else a.removeAttribute("aria-current");
+    });
+    window.scrollTo(0, 0);
+    if (id === "grafico") drawChart();
+    if (id === "fluxo") { renderOF(); renderWF(); renderNews(); }
+    if (id === "gatilho") { renderVerdict(); renderPlan(); renderLayers(); renderQuality(); renderRisk(); renderNews(); }
+    if (id === "padroes") renderPatterns();
+    if (id === "indicadores") renderIndicators();
+    if (id === "confluencia") renderConf();
+    if (id === "estrategias") renderEstrategias();
+    if (id === "diario") renderDiary();
+    if (id === "priceaction") renderPA();
+    if (id === "inteligencia") renderIA();
+    if (id === "aprendizado") renderAprendizado();
+    if (id === "validacao") renderValidacao();
+    if (id === "agentes") renderAgentes();
+    if (id === "sistema") renderSistema();
+  }
+  navLinks.forEach(function (a) {
+    a.addEventListener("click", function (e) {
+      e.preventDefault();
+      var hash = a.getAttribute("href");
+      if (location.hash !== hash) {
+        try { history.pushState(null, "", hash); } catch (err) { location.hash = hash; }
+      }
+      showArea();
+    });
+  });
+  document.querySelector(".brand").addEventListener("click", function (e) {
+    e.preventDefault(); navLinks[0].click();
+  });
+  window.addEventListener("hashchange", showArea);
+  window.addEventListener("popstate", showArea);
+
+  var rt = null;
+  window.addEventListener("resize", function () {
+    clearTimeout(rt);
+    rt = setTimeout(drawChart, 180);
+  });
+
+    /* ================= PRICE ACTION TRIGGER ENGINE =================
+     Direção no 15m (estrutura) → CHoCH no 1m → FVG → reteste no meio do FVG → entrada, stop e alvo.
+     Só lê candles fechados. Cancela o gatilho quando a estrutura é invalidada. */
+  var PA = { ny: true, res: null };
+  try { if (localStorage.getItem("wlp.pa.ny") === "0") PA.ny = false; } catch (e) {}
+  var NY_OPEN = 570, NY_END = 720; /* 09:30–12:00 de Nova York */
+  function nyClock(ts) {
+    try {
+      var parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(new Date(ts));
+      var h = 0, m = 0;
+      parts.forEach(function (p) { if (p.type === "hour") h = (+p.value) % 24; if (p.type === "minute") m = +p.value; });
+      return h * 60 + m;
+    } catch (e) { return -1; }
+  }
+  function nyTxt(mins) {
+    if (mins < 0) return "—";
+    return ("0" + Math.floor(mins / 60)).slice(-2) + ":" + ("0" + (mins % 60)).slice(-2) + " ET";
+  }
+  function paPivots(c, L) {
+    var out = [];
+    for (var j = L; j < c.length - L; j++) {
+      var h = true, l = true;
+      for (var k = j - L; k <= j + L; k++) {
+        if (k === j) continue;
+        if (k < j ? c[k].h >= c[j].h : c[k].h > c[j].h) h = false;
+        if (k < j ? c[k].l <= c[j].l : c[k].l < c[j].l) l = false;
+      }
+      if (h) out.push({ j: j, t: "H", p: c[j].h });
+      else if (l) out.push({ j: j, t: "L", p: c[j].l });
+    }
+    return out;
+  }
+  /* direção no 15m: topos e fundos mais altos (compra) ou mais baixos (venda), com BOS */
+  function paTrend(c) {
+    var w = c.slice(-320), pv = paPivots(w, 3);
+    var hs = pv.filter(function (q) { return q.t === "H"; }), ls = pv.filter(function (q) { return q.t === "L"; });
+    if (hs.length < 2 || ls.length < 2) return { dir: 0, bos: false, txt: "poucos topos e fundos no 15m para definir estrutura" };
+    var h1 = hs[hs.length - 2], h2 = hs[hs.length - 1], l1 = ls[ls.length - 2], l2 = ls[ls.length - 1];
+    var dir = (h2.p > h1.p && l2.p > l1.p) ? 1 : (h2.p < h1.p && l2.p < l1.p) ? -1 : 0;
+    var lastC = w[w.length - 1].c, broken = "";
+    if (dir > 0 && lastC < l2.p) { dir = 0; broken = "15m fechou abaixo do último fundo (" + fmt(l2.p) + "): estrutura de alta quebrada"; }
+    if (dir < 0 && lastC > h2.p) { dir = 0; broken = "15m fechou acima do último topo (" + fmt(h2.p) + "): estrutura de baixa quebrada"; }
+    var bos = false;
+    if (dir !== 0) {
+      var ref = dir > 0 ? h1 : l1;
+      for (var x = ref.j + 1; x < w.length; x++) { if (dir > 0 ? w[x].c > ref.p : w[x].c < ref.p) { bos = true; break; } }
+    }
+    var txt = dir > 0 ? "topo mais alto " + fmt(h2.p) + " · fundo mais alto " + fmt(l2.p)
+      : dir < 0 ? "topo mais baixo " + fmt(h2.p) + " · fundo mais baixo " + fmt(l2.p)
+      : (broken || "topos e fundos sem sequência clara: lateral ou transição");
+    return { dir: dir, bos: bos, broken: broken, txt: txt, h2: h2, l2: l2 };
+  }
+  function paEngine() {
+    var c15 = M.data["15m"], c1 = M.data["1m"];
+    if (!c15 || !c1 || c15.length < 60 || c1.length < 120) return null;
+    var tr = paTrend(c15), d = tr.dir, n1 = c1.length, last = c1[n1 - 1];
+    var nyM = nyClock(last.t), inNy = nyM >= NY_OPEN && nyM < NY_END, nyOk = inNy || !PA.ny;
+    var res = { dir: d, verdict: "AGUARDAR", why: "", plan: null, zone: null, tr: tr, t: last.t, price: last.c, nyM: nyM, state: "wait" };
+    var F = {
+      dir:   { ok: d !== 0, t: "Direção no 15m", v: tr.txt },
+      bos:   { ok: !!tr.bos, t: "Rompimento de estrutura (BOS) no 15m", v: d === 0 ? "—" : tr.bos ? "fechamento além do topo/fundo anterior" : "ainda sem fechamento além do topo/fundo anterior" },
+      choch: { ok: false, t: "Mudança de caráter (CHoCH) no 1m", v: "—" },
+      fvg:   { ok: false, t: "Fair Value Gap (FVG) no 1m", v: "—" },
+      ret:   { ok: false, t: "Reteste do FVG + reação", v: "—" },
+      ny:    { ok: nyOk, t: "Abertura de Nova York (09:30–12:00 ET)", v: nyTxt(nyM) + (PA.ny ? (inNy ? " · dentro da janela" : " · fora da janela") : " · filtro desligado") },
+      inv:   { ok: true, t: "Estrutura não invalidada", v: "intacta" }
+    };
+    function fin() {
+      res.flags = [F.dir, F.bos, F.choch, F.fvg, F.ret, F.ny, F.inv];
+      res.score = res.flags.filter(function (f) { return f.ok; }).length;
+      return res;
+    }
+    if (d === 0) { res.why = "Sem direção definida no 15m: " + tr.txt + "."; if (tr.broken) { F.inv.ok = false; F.inv.v = tr.broken; } return fin(); }
+    var w = c1.slice(-260), nw = w.length;
+    var A = atr(w, 14)[nw - 1];
+    if (!(A > 0)) { res.why = "Calculando ATR do 1m…"; return fin(); }
+    function Hh(x) { return d > 0 ? w[x].h : -w[x].l; }
+    function Ll(x) { return d > 0 ? w[x].l : -w[x].h; }
+    function Cc(x) { return d * w[x].c; }
+    function Oo(x) { return d * w[x].o; }
+    var side = d > 0 ? "compra" : "venda";
+    var pv = paPivots(w, 2).map(function (q) { return { j: q.j, hi: d > 0 ? q.t === "H" : q.t === "L", p: d * q.p }; });
+
+    /* 1. CHoCH no 1m a favor do 15m: estrutura contrária que acaba de virar */
+    var choch = null, k, x, q;
+    for (k = 25; k < nw; k++) {
+      var hs = [], ls = [];
+      for (q = 0; q < pv.length; q++) { if (pv[q].j > k - 2) break; (pv[q].hi ? hs : ls).push(pv[q]); }
+      if (hs.length < 2 || ls.length < 2) continue;
+      var h2 = hs[hs.length - 1], h1 = hs[hs.length - 2], l2 = ls[ls.length - 1], l1 = ls[ls.length - 2];
+      if (!(h2.p < h1.p && l2.p < l1.p)) continue;
+      if (k - h2.j > 60) continue;
+      if (Cc(k) > h2.p && Cc(k - 1) <= h2.p) {
+        var lowT = Infinity;
+        for (x = h2.j; x <= k; x++) if (Ll(x) < lowT) lowT = Ll(x);
+        choch = { k: k, level: h2.p, low: lowT };
+      }
+    }
+    if (!choch) { res.why = "15m em " + (d > 0 ? "alta" : "baixa") + ". Aguardando recuo e CHoCH no 1m para " + side + "."; return fin(); }
+    F.choch.ok = true;
+    F.choch.v = "fechou além de " + fmt(d * choch.level) + " há " + (nw - 1 - choch.k) + " candles";
+
+    /* invalidação da estrutura */
+    var dead = "";
+    if (nw - 1 - choch.k > 90) dead = "CHoCH com mais de 90 candles: setup vencido";
+    for (x = choch.k + 1; x < nw && !dead; x++) if (Cc(x) < choch.low) dead = "1m fechou além de " + fmt(d * choch.low) + ", origem do movimento: estrutura invalidada";
+
+    /* 2. FVG na direção do movimento (candle de deslocamento no meio) */
+    var fvg = null;
+    for (var m = Math.max(1, choch.k - 4); m <= nw - 3; m++) {
+      var bot = Hh(m), top = Ll(m + 2);
+      if (top - bot < 0.3 * A) continue;
+      if (!(Cc(m + 1) - Oo(m + 1) >= 0.5 * A)) continue;
+      fvg = { m: m, bot: bot, top: top, mid: (bot + top) / 2, stopT: Ll(m + 1) - 0.1 * A };
+    }
+    if (!fvg) {
+      if (dead) { F.inv.ok = false; F.inv.v = dead; res.why = "Gatilho cancelado: " + dead + "."; res.state = "dead"; return fin(); }
+      res.why = "CHoCH de " + side + " no 1m. Aguardando um FVG a favor do movimento.";
+      return fin();
+    }
+    F.fvg.ok = true;
+    F.fvg.v = fmt(d * Math.min(fvg.bot, fvg.top)) + " – " + fmt(d * Math.max(fvg.bot, fvg.top)) + " · meio " + fmt(d * fvg.mid);
+    var riskT = fvg.mid - fvg.stopT;
+    if (riskT < 0.25 * A) dead = dead || "FVG pequeno demais: risco abaixo de 0,25 ATR";
+    if (riskT > 3.5 * A) dead = dead || "risco acima de 3,5 ATR: stop longe demais do FVG";
+    res.zone = { bottom: d > 0 ? fvg.bot : -fvg.top, top: d > 0 ? fvg.top : -fvg.bot, mid: d * fvg.mid };
+    var entry = d * fvg.mid, stop = d * fvg.stopT, risk = Math.abs(entry - stop);
+    res.plan = {
+      side: d > 0 ? "long" : "short", entry: entry, stop: stop, risk: risk,
+      riskPct: entry > 0 ? risk / entry * 100 : 0,
+      targets: [entry + d * risk * 3, entry + d * risk * 4]
+    };
+    var tp1T = fvg.mid + 3 * riskT;
+
+    /* 3. reteste do meio do FVG e candle de reação */
+    var touch = -1, conf = -1, done = false;
+    for (x = fvg.m + 3; x < nw; x++) {
+      if (Ll(x) <= fvg.stopT) { dead = dead || "stop em " + fmt(stop) + " atingido: setup encerrado"; break; }
+      if (Cc(x) < fvg.bot) { dead = dead || "fechou além do FVG: zona invalidada"; break; }
+      if (touch < 0 && Ll(x) <= fvg.mid) touch = x;
+      if (touch >= 0 && conf < 0 && Cc(x) > fvg.mid && Cc(x) > Oo(x)) conf = x;
+      if (touch >= 0 && x > touch && Hh(x) >= tp1T) { done = true; break; }
+    }
+    if (dead) {
+      F.inv.ok = false; F.inv.v = dead; res.state = "dead"; res.plan = null; res.zone = null;
+      res.why = "Gatilho cancelado: " + dead + ".";
+      return fin();
+    }
+    if (done) { F.ret.ok = true; F.ret.v = "reação confirmada e alvo de 3R já atingido"; res.why = "Setup concluído: o alvo de 3R foi atingido. Aguardar novo CHoCH e FVG."; res.state = "done"; res.plan = null; return fin(); }
+    if (touch < 0) {
+      F.ret.v = "preço ainda não voltou ao meio do FVG";
+      res.state = "pending";
+      res.why = "CHoCH e FVG de " + side + " prontos. Aguardando retorno ao meio do FVG em " + fmt(entry) + " (stop " + fmt(stop) + ").";
+      return fin();
+    }
+    if (conf < 0) {
+      F.ret.v = "preço no FVG: falta candle de reação fechando " + (d > 0 ? "acima" : "abaixo") + " do meio";
+      res.state = "pending";
+      res.why = "Preço tocou o FVG. Aguardando um candle de 1m fechar " + (d > 0 ? "acima" : "abaixo") + " de " + fmt(entry) + " para confirmar a " + side + ".";
+      return fin();
+    }
+    F.ret.ok = true; F.ret.v = "reação confirmada há " + (nw - 1 - conf) + " candles";
+    if (nw - 1 - conf > 5) {
+      res.state = "stale";
+      res.why = "A reação no FVG foi há " + (nw - 1 - conf) + " candles: gatilho expirou, não perseguir a entrada.";
+      return fin();
+    }
+    if (!nyOk) {
+      res.state = "ready";
+      res.why = "Setup completo, mas fora da abertura de Nova York (agora " + nyTxt(nyM) + "). Gatilho em espera: o filtro de sessão está ligado.";
+      return fin();
+    }
+    res.verdict = d > 0 ? "COMPRA" : "VENDA"; res.state = "go";
+    res.why = "Direção " + (d > 0 ? "de alta" : "de baixa") + " no 15m, CHoCH e FVG no 1m, reteste confirmado. Entrada no meio do FVG, stop além do candle do FVG.";
+    return fin();
+  }
+  function renderPA() {
+    var card = el("paCard");
+    if (!card) return;
+    var r = paEngine(); PA.res = r;
+    var title = el("paTitle"), why = el("paWhy"), score = el("paScore"), sideEl = el("paSide"), clk = el("paClock");
+    var rows = el("paRows"), ctx = el("paCtx"), conf = el("paConf"), plan = el("paPlan"), psd = el("paPlanSide"), btn = el("btnPaNy");
+    if (btn) { btn.textContent = PA.ny ? "Exigir abertura de NY: ligado" : "Exigir abertura de NY: desligado"; btn.classList.toggle("on", PA.ny); }
+    card.classList.remove("buy", "sell");
+    if (!r) { title.textContent = "Carregando candles…"; why.textContent = "O motor precisa de 15m e 1m da Binance."; return; }
+    var buy = r.verdict === "COMPRA", sell = r.verdict === "VENDA";
+    if (buy) card.classList.add("buy"); if (sell) card.classList.add("sell");
+    title.textContent = r.verdict;
+    why.textContent = r.why;
+    score.textContent = r.score + "/7";
+    sideEl.textContent = r.dir > 0 ? "15m em alta" : r.dir < 0 ? "15m em baixa" : "15m sem direção";
+    if (clk) clk.textContent = "último candle " + hhmm(r.t);
+    conf.innerHTML = r.flags.map(function (f) {
+      return '<tr><td class="nm">' + f.t + '</td><td class="val">' + f.v + '</td><td class="c ' + (f.ok ? "yes" : "nope") + '">' + (f.ok ? "✓" : "·") + '</td></tr>';
+    }).join("");
+    if (!r.plan) {
+      plan.classList.add("idle");
+      rows.innerHTML = '<div class="plan-empty">' + (r.state === "dead" ? "Gatilho cancelado: sem plano." : "Sem plano agora.<br>Entrada, stop e alvos aparecem quando existir CHoCH + FVG válido.") + '</div>';
+      psd.textContent = "AGUARDAR"; psd.className = "plan-side";
+      if (ctx) ctx.innerHTML = "";
+      return;
+    }
+    plan.classList.remove("idle");
+    var p = r.plan, long = p.side === "long";
+    var pc = function (v) { return pct((v - p.entry) / p.entry * 100); };
+    var lines = [
+      { k: "Entrada", v: p.entry, tone: "entry", note: "meio do FVG · ordem limite" },
+      { k: "Stop", v: p.stop, tone: "stop", note: "além do candle que formou o FVG · risco " + fmt(p.risk) + " (" + p.riskPct.toFixed(2).replace(".", ",") + "%)" },
+      { k: "Alvo 3R", v: p.targets[0], tone: "target", note: "3× o risco" },
+      { k: "Alvo 4R", v: p.targets[1], tone: "target", note: "4× o risco" }
+    ];
+    rows.innerHTML = lines.map(function (l) {
+      return '<div class="plan-row ' + l.tone + '"><span class="pk">' + l.k + '</span><span class="pv">$' + fmt(l.v) + '</span><span class="pd">' + (l.k === "Entrada" ? "—" : pc(l.v)) + '</span><span class="pn">' + l.note + '</span><span class="pp muted">—</span></div>';
+    }).join("");
+    var live = r.state === "go";
+    psd.textContent = (long ? "COMPRA" : "VENDA") + " · " + SYMBOL + " · " + (live ? "ATIVO" : "EM ESPERA");
+    psd.className = "plan-side " + (live ? (long ? "buy" : "sell") : "");
+    if (ctx && r.zone) ctx.innerHTML = "FVG <b>" + fmt(Math.min(r.zone.bottom, r.zone.top)) + " – " + fmt(Math.max(r.zone.bottom, r.zone.top)) + "</b> · " + (live ? "gatilho confirmado" : "plano em espera: ainda não é entrada");
+  }
+  (function wirePA() {
+    var b = el("btnPaNy");
+    if (!b) return;
+    b.addEventListener("click", function () {
+      PA.ny = !PA.ny;
+      try { localStorage.setItem("wlp.pa.ny", PA.ny ? "1" : "0"); } catch (e) {}
+      renderPA();
+    });
+  })();
+
+
+  /* ================= ÁREAS 12–15 · APRENDIZADO, VALIDAÇÃO, AGENTES E SISTEMA =================
+     Quatro módulos calculados em cima do mesmo motor: um modelo supervisionado treinado no
+     histórico, validação estatística, um conselho de agentes com decisão por consenso e um
+     monitor que vigia a saúde de tudo. Nada aqui publica gatilho: informam e filtram. */
+
+  /* ---------- helpers ---------- */
+  function selSt() { return M.T[M.sel]; }
+  function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+  function zcolor(v) { return v >= 0 ? "#35e0a1" : "#ff5d73"; }
+  function okTag(ok) { return '<b style="color:' + (ok ? "#35e0a1" : "#ff5d73") + '">' + (ok ? "ok" : "falha") + "</b>"; }
+
+  /* ---------- dataset supervisionado: gatilhos fortes do histórico com as 9 checagens e o resultado ---------- */
+  var ML = { key: null, ds: null };
+  function mlDataset() {
+    var st = selSt();
+    if (!st || !st.series) return null;
+    var s = st.series, cfg = TF_CFG[M.sel];
+    var last = s.c15[s.n - 1];
+    var key = M.sel + "|" + s.n + "|" + (last ? last.t : 0);
+    if (ML.key === key && ML.ds) return ML.ds;
+    var from = Math.max(90, s.n - 2500), to = s.n - 98, ds = [];
+    /* amostra = placar 8+ de 9 no candle fechado (o portão completo decide publicar; aqui o modelo aprende o resultado) */
+    for (var i = from; i < to; i += 3) {
+      var sig = evalAt(s, i, cfg);
+      if (!sig) continue;
+      var best = sig.long.score >= sig.short.score ? sig.long : sig.short;
+      if (best.score < THRESHOLD) continue;
+      var sim = simPlan(s, i, best.side === "long", RISK_ATR);
+      if (!sim) continue;
+      ds.push({ x: best.flags.slice(), y: sim.h1 ? 1 : 0, r: sim.r, set: best.setups && best.setups.length ? best.setups[0].n : "—", t: s.c15[i].t, side: best.side });
+    }
+    ML.key = key; ML.ds = ds;
+    return ds;
+  }
+  function mlPredictRaw(m, x) {
+    var z = m.b, f;
+    for (f = 0; f < 9; f++) z += m.w[f] * (x[f] ? 1 : 0);
+    if (z > 30) z = 30; else if (z < -30) z = -30;
+    return 1 / (1 + Math.exp(-z));
+  }
+  function mlTrain(ds) {
+    if (ML.mKey === ML.key && ML.model) return ML.model;
+    var n = ds ? ds.length : 0;
+    if (n < 40) return null;
+    var cut = Math.floor(n * 0.7), tr = ds.slice(0, cut), va = ds.slice(cut), f, k, it;
+    var w = [0, 0, 0, 0, 0, 0, 0, 0, 0], b = 0;
+    for (it = 0; it < 250; it++) {
+      var gw = [0, 0, 0, 0, 0, 0, 0, 0, 0], gb = 0;
+      for (k = 0; k < tr.length; k++) {
+        var d = tr[k], z = b, p;
+        for (f = 0; f < 9; f++) z += w[f] * (d.x[f] ? 1 : 0);
+        p = 1 / (1 + Math.exp(-(z > 30 ? 30 : z < -30 ? -30 : z)));
+        var e = p - d.y;
+        gb += e;
+        for (f = 0; f < 9; f++) if (d.x[f]) gw[f] += e;
+      }
+      b -= 0.2 * gb / tr.length;
+      for (f = 0; f < 9; f++) w[f] -= 0.2 * (gw[f] / tr.length + 0.02 * w[f]);
+    }
+    function acc(set) {
+      if (!set.length) return null;
+      var c = 0;
+      for (var q = 0; q < set.length; q++) c += ((mlPredictRaw({ w: w, b: b }, set[q].x) >= 0.5 ? 1 : 0) === set[q].y) ? 1 : 0;
+      return c / set.length;
+    }
+    var base = 0;
+    for (k = 0; k < tr.length; k++) base += tr[k].y;
+    base = tr.length ? base / tr.length : 0.5;
+    var out = { w: w, b: b, accT: acc(tr), accV: acc(va), base: base, nT: tr.length, nV: va.length, va: va };
+    ML.mKey = ML.key; ML.model = out;
+    return out;
+  }
+
+  /* ---------- decisão por consenso dos agentes (compartilhada entre as áreas 14 e 15) ---------- */
+  function decisaoAgentes() {
+    var st = selSt();
+    var ag = [];
+    function add(nome, papel, voto, conf, motivos, veto) {
+      ag.push({ nome: nome, papel: papel, voto: voto, conf: conf, motivos: motivos || [], veto: !!veto });
+    }
+    if (!st || !st.series || !st.snap) {
+      add("Analista de Mercado", "regime e contexto", 0, 0, ["motor carregando"], false);
+      return { ag: ag, v: 0, conf: 0, veto: true, lado: null, final: "AGUARDAR" };
+    }
+    var s = st.series, i = s.n - 1, snap = st.snap;
+    var reg = regimeName(s, i), best = st.best, long = best && best.side === "long";
+    var fitL = regimeFit(reg, true), fitS = regimeFit(reg, false);
+    var L = aprender(), now = Date.now();
+
+    /* Analista de mercado */
+    var vA = reg.cod === "alta" ? 0.8 : reg.cod === "baixa" ? -0.8 : reg.cod === "trans" ? (snap.e21 > snap.e55 ? 0.35 : -0.35) : reg.cod === "comp" ? 0 : 0;
+    add("Analista de Mercado", "regime, tendência e estrutura", vA, Math.round(reg.trend),
+      [reg.nome + " · força " + reg.trend + "/100", "ADX " + (reg.adx || 0).toFixed(1).replace(".", ",") + " · eficiência " + Math.round(reg.er * 100) + "%"],
+      reg.cod === "lat" || reg.cod === "vol");
+
+    /* Estrategista */
+    var vE = 0, cE = 20, motE = ["nenhum setup ativo"];
+    if (best && best.setups && best.setups.length) {
+      var ch = tfChance(M.sel);
+      cE = ch ? Math.round(ch.p * 100) : 30;
+      vE = (long ? 1 : -1) * (best.strong ? 0.7 : 0.35) * Math.min(1, best.score / 9 + 0.25);
+      motE = [best.setups.slice(0, 2).map(function (x) { return x.n; }).join(" + ") + " · placar " + best.score + "/9" + (best.strong ? " (forte)" : "")];
+    }
+    add("Estrategista", "setups ativos e ranking", vE, cE, motE, false);
+
+    /* Previsão */
+    var cen = cenariosPrevisao(s, i);
+    var vP = cen.pAlta - cen.pBaixa;
+    add("Previsão", "cenários probabilísticos", vP, Math.round(Math.max(cen.pAlta, cen.pBaixa, cen.pLat) * 100),
+      ["continuação " + pctI(cen.pCon) + "% · reversão " + pctI(cen.pRev) + "% · lateral " + pctI(cen.pLat) + "%"], false);
+
+    /* Validação */
+    var fkL = falsoRompeIA(s, i, true), fkS = falsoRompeIA(s, i, false);
+    var wf = wfOf(M.sel), wfOk = wf.length ? wf.filter(function (f) { return f.exp > 0; }).length : 0;
+    var exL = exausto(s, i, true), exS = exausto(s, i, false);
+    var vV = 0, vetoV = false, motV = [];
+    if (fkL.fake || fkS.fake) { vetoV = true; motV.push("falso rompimento: " + (fkL.fake ? fkL.why : fkS.why)); }
+    if (exL || exS) { vetoV = true; motV.push("exaustão no extremo: candle de clímax com fechamento fraco"); }
+    if (wf.length && !wfOk) { vetoV = true; motV.push("walk-forward sem bloco positivo"); }
+    if (snap.range) { vetoV = true; motV.push("mercado lateral barrado"); }
+    if (!vetoV) { vV = best && best.strong ? (long ? 0.6 : -0.6) : 0; motV.push(wf.length ? wfOk + " de " + wf.length + " blocos walk-forward positivos" : "walk-forward sem amostra ainda"); }
+    add("Validação", "falsos rompimentos, exaustão e walk-forward", vV, vetoV ? 0 : 70, motV, vetoV);
+
+    /* Risco */
+    var rg = riskGate(now), ns = newsState(now), spike = M.spike && M.spike.until > now;
+    var atrPct = snap.atr > 0 ? snap.atr / snap.price * 100 : 0;
+    var vR = 0, vetoR = false, motR = [];
+    if (!rg.ok) { vetoR = true; motR.push(rg.why); }
+    if (!ns.ok) { vetoR = true; motR.push(ns.why || "janela de notícia ativa"); }
+    if (spike) { vetoR = true; motR.push(M.spike.why); }
+    if (atrPct > 0.25) { vetoR = true; motR.push("volatilidade fora da faixa operável (" + atrPct.toFixed(2).replace(".", ",") + "% por candle)"); }
+    if (!vetoR) { vR = best && best.strong ? (long ? 0.5 : -0.5) : 0; motR.push("limites de capital intactos · risco " + CONTA.risco + "% do saldo por gatilho"); }
+    add("Risco", "capital, notícias e volatilidade", vR, vetoR ? 0 : 80, motR, vetoR);
+
+    /* consenso: risco e validação têm poder de veto */
+    var pesos = { "Analista de Mercado": 1.0, "Estrategista": 1.2, "Previsão": 0.9, "Validação": 1.0, "Risco": 1.4 };
+    var num = 0, den = 0, veto = false, q;
+    for (q = 0; q < ag.length; q++) {
+      var p = pesos[ag[q].nome] || 1;
+      den += p;
+      num += ag[q].voto * p;
+      if (ag[q].veto) veto = true;
+    }
+    var v = den ? num / den : 0;
+    var lado = v > 0.15 ? "long" : v < -0.15 ? "short" : null;
+    if (veto) lado = null;
+    var concordam = ag.filter(function (a) { return lado && Math.sign(a.voto) === Math.sign(v) && Math.abs(a.voto) > 0.1; }).length;
+    var conf = veto ? 0 : Math.min(0.97, Math.abs(v) * (0.55 + 0.45 * concordam / ag.length) + (best && best.strong ? 0.08 : 0));
+    return { ag: ag, v: v, conf: conf, veto: veto, lado: lado, final: lado ? (lado === "long" ? "COMPRA" : "VENDA") : "AGUARDAR" };
+  }
+
+  /* ---------- cenários de previsão (áreas 14 e 15) ---------- */
+  function cenariosPrevisao(s, i) {
+    var reg = regimeOf(s, i), rsi = s.r[i], slope = reg.slope || 0;
+    var hi = -Infinity, lo = Infinity, k;
+    for (k = i - 40; k <= i; k++) { if (s.highs[k] > hi) hi = s.highs[k]; if (s.lows[k] < lo) lo = s.lows[k]; }
+    var price = s.closes[i], a = s.a[i] || 0;
+    var espacoUp = a > 0 ? (hi - price) / a : 1, espacoDown = a > 0 ? (price - lo) / a : 1;
+    var pCon = 0.34, pRev = 0.33, pLat = 0.33;
+    if (reg.trend >= 55) { pCon += 0.22; pLat -= 0.12; pRev -= 0.10; }
+    if (reg.range) { pLat += 0.30; pCon -= 0.15; pRev -= 0.15; }
+    if (reg.cod === "comp") { pLat += 0.15; pCon += 0.05; pRev -= 0.20; }
+    if (reg.cod === "vol") { pRev += 0.15; pCon -= 0.05; pLat -= 0.10; }
+    if (rsi > 68) { pRev += 0.10; pCon -= 0.06; }
+    if (rsi < 32) { pRev += 0.10; pCon -= 0.06; }
+    if (slope > 0.12) pCon += 0.06; else if (slope < -0.12) pCon += 0.06;
+    var t = pCon + pRev + pLat;
+    pCon /= t; pRev /= t; pLat /= t;
+    var dirBias = reg.cod === "alta" || (reg.cod === "trans" && slope > 0) ? "long" : reg.cod === "baixa" || (reg.cod === "trans" && slope < 0) ? "short" : null;
+    var pAlta = dirBias === "long" ? pCon * 0.75 + (rsi < 40 ? pRev * 0.5 : 0.05) : (rsi < 30 ? pRev * 0.5 : 0.08);
+    var pBaixa = dirBias === "short" ? pCon * 0.75 + (rsi > 60 ? pRev * 0.5 : 0.05) : (rsi > 70 ? pRev * 0.5 : 0.08);
+    var tt = pAlta + pBaixa;
+    pAlta = tt > 0 ? Math.max(0.05, pAlta / tt) * (1 - pLat) : 0.05;
+    pBaixa = tt > 0 ? Math.max(0.05, pBaixa / tt) * (1 - pLat) : 0.05;
+    return { pCon: pCon, pRev: pRev, pLat: pLat, pAlta: pAlta, pBaixa: pBaixa, dirBias: dirBias, espacoUp: espacoUp, espacoDown: espacoDown, hi: hi, lo: lo, reg: reg, price: price, atr: a, rsi: rsi };
+  }
+
+  /* ================= ÁREA 12 · APRENDIZADO ================= */
+  function renderAprendizado() {
+    if (!el("apModel")) return;
+    var st = selSt(), s = st && st.series, L = aprender();
+    var empty = function (id, msg) { var n = el(id); if (n) n.innerHTML = '<div class="plan-empty">' + msg + "</div>"; };
+    if (!s || s.n < 400) {
+      empty("apModel", "Carregando o histórico de " + M.sel + "…");
+      ["apCalib", "apMemoria", "apDegr", "apGrid", "apAuto", "apRegime"].forEach(function (id) { empty(id, "—"); });
+      return;
+    }
+    /* 1) modelo supervisionado */
+    var ds = mlDataset(), m = ds ? mlTrain(ds) : null;
+    var liveP = null, liveN = "";
+    if (m && st.snap && st.best) {
+      liveP = mlPredictRaw(m, st.best.flags);
+      liveN = st.best.side === "long" ? "compra" : "venda";
+    }
+    var vn = el("apVer"); if (vn) vn.textContent = ds ? ds.length + " sinais de placar 8+/9 medidos" : "sem amostra";
+    el("apModel").innerHTML = !m ?
+      '<div class="ind"><div class="lbl">Modelo</div><b>—</b><small>menos de 40 amostras no histórico</small></div>' :
+      [
+        ["Acerto no treino", pctI(m.accT) + "%", m.nT + " amostras"],
+        ["Acerto na validação", pctI(m.accV) + "%", m.nV + " amostras fora da amostra"],
+        ["Taxa-base", pctI(m.base) + "%", "alvo 1 antes do stop, sem modelo"],
+        ["Ganho sobre a base", (m.accV - m.base >= 0 ? "+" : "") + pctI(m.accV - m.base) + " pts", m.accV >= m.base ? "o modelo aprende algo real" : "modelo sem vantagem ainda"],
+        ["Previsão agora", liveP != null ? pctI(liveP) + "%" : "—", liveP != null ? "chance de " + liveN + " chegar ao alvo 1" : "sem lado forte neste candle"]
+      ].map(function (c) { return '<div class="ind"><div class="lbl">' + c[0] + '</div><b>' + c[1] + '</b><small>' + c[2] + "</small></div>"; }).join("");
+    el("apPesos").innerHTML = !m ? '<div class="plan-empty">Sem modelo.</div>' :
+      '<table class="wf-table dy-table"><thead><tr><th>Checagem</th><th>Peso aprendido</th><th>Leitura</th></tr></thead><tbody>' +
+      IA_FLAGS.map(function (nm, f) {
+        var w = m.w[f];
+        return '<tr><td><b>' + nm + '</b></td><td style="color:' + zcolor(w) + '">' + (w >= 0 ? "+" : "") + w.toFixed(2).replace(".", ",") + '</td><td>' +
+          (w > 0.3 ? "ajuda o acerto" : w < -0.3 ? "puxa o acerto para baixo" : "efeito fraco") + "</td></tr>";
+      }).join("") + "</tbody></table>";
+    /* 2) recalibração: previsão do modelo vs resultado real, em faixas */
+    if (m && m.va.length >= 20) {
+      var bins = [[0, .5], [.5, .6], [.6, .7], [.7, .8], [.8, 1.01]];
+      el("apCalib").innerHTML = '<table class="wf-table dy-table"><thead><tr><th>Previsão do modelo</th><th>Amostras</th><th>Previsto</th><th>Aconteceu</th><th>Viés</th></tr></thead><tbody>' +
+        bins.map(function (b) {
+          var sub = m.va.filter(function (d) { var p = mlPredictRaw(m, d.x); return p >= b[0] && p < b[1]; });
+          if (!sub.length) return "";
+          var pm = 0, yr = 0, q;
+          for (q = 0; q < sub.length; q++) { pm += mlPredictRaw(m, sub[q].x); yr += sub[q].y; }
+          pm /= sub.length; yr /= sub.length;
+          var gap = yr - pm;
+          return '<tr><td><b>' + pctI(b[0]) + '–' + (b[1] > 1 ? 100 : pctI(b[1])) + '%</b></td><td>' + sub.length + '</td><td>' + pctI(pm) + '%</td><td>' + pctI(yr) + '%</td><td style="color:' + zcolor(gap) + '">' + (gap >= 0 ? "+" : "") + (gap * 100).toFixed(0) + " pts</td></tr>";
+        }).join("") + '</tbody></table><div class="plan-empty">Se "aconteceu" fica sistematicamente abaixo do "previsto", o WLP trata a chance como otimista e cobre a diferença na confiança.</div>';
+    } else empty("apCalib", "Sem validação suficiente para medir o viés de calibração.");
+    /* 3) memória de erros e acertos */
+    (function () {
+      var g = Object.keys(L.setups).map(function (k) { return { k: k, o: L.setups[k] }; }).filter(function (x) { return x.o.n >= 1; });
+      g.sort(function (a, b) { return b.o.r / b.o.n - a.o.r / a.o.n; });
+      var wins = g.slice(0, 3), losses = g.slice(-3).reverse();
+      var streaks = { w: 0, l: 0, mw: 0, ml: 0 };
+      M.feed.filter(function (x) { return !x.test && x.done && rOf(x) != null; }).slice().reverse().forEach(function (x) {
+        var w = rOf(x) > 0;
+        if (w) { streaks.w++; streaks.l = 0; } else { streaks.l++; streaks.w = 0; }
+        streaks.mw = Math.max(streaks.mw, streaks.w); streaks.ml = Math.max(streaks.ml, streaks.l);
+      });
+      var row = function (x) {
+        var pr = x.k.split("|");
+        return '<tr><td><b>' + esc(pr[0]) + '</b> · ' + (pr[1] === "long" ? "compra" : "venda") + '</td><td>' + x.o.n + '</td><td>' + pctI(x.o.w / x.o.n) + '%</td><td style="color:' + zcolor(x.o.r / x.o.n) + '">' + rStr(x.o.r / x.o.n) + "</td></tr>";
+      };
+      el("apMemoria").innerHTML = '<div class="plan-empty">' + (L.n ? "Acerto geral " + pctI(L.w / L.n) + "% · " + rStr(L.r / L.n) + " por gatilho · maior sequência de acertos " + streaks.mw + " · maior sequência de perdas " + streaks.ml + "." : "Sem gatilhos fechados ainda: a memória começa com o primeiro resultado.") + "</div>" +
+        (g.length ? '<table class="wf-table dy-table"><thead><tr><th>O que mais acertou</th><th>n</th><th>Acerto</th><th>R médio</th></tr></thead><tbody>' + wins.map(row).join("") + '</tbody></table>' +
+        '<table class="wf-table dy-table" style="margin-top:8px"><thead><tr><th>O que mais errou</th><th>n</th><th>Acerto</th><th>R médio</th></tr></thead><tbody>' + losses.map(row).join("") + "</tbody></table>" : "");
+    })();
+    /* 4) estratégias degradadas */
+    (function () {
+      var ps = s.ps || {}, rows = [];
+      Object.keys(ps).forEach(function (k) {
+        var q = ps[k]; if (q.N < PS_MIN) return;
+        var pr = k.split("|"), eT = q.eT, eV = q.eV, est;
+        if (eT > 0 && eV < 0) est = '<span style="color:#ff5d73"><b>degradada</b></span>';
+        else if (eT < 0 && eV > 0) est = '<span style="color:#35e0a1"><b>inverter</b></span>';
+        else if (eT < 0 && eV < 0) est = '<span style="color:#ff9aa8">reprovada</span>';
+        else est = '<span style="color:#7cf0c4">estável</span>';
+        rows.push({ k: k, nome: pr[0], lado: pr[1], n: q.N, eT: eT, eV: eV, est: est, nV: q.nV });
+      });
+      rows.sort(function (a, b) { return (a.eV - a.eT) - (b.eV - b.eT); });
+      el("apDegr").innerHTML = !rows.length ? '<div class="plan-empty">Sem setups com amostra mínima.</div>' :
+        '<table class="wf-table dy-table"><thead><tr><th>Setup</th><th>Lado</th><th>n</th><th>Expectância treino</th><th>Expectância validação</th><th>Estado</th></tr></thead><tbody>' +
+        rows.slice(0, 20).map(function (r) {
