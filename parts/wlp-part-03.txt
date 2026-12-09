@@ -1,0 +1,709 @@
+        <div class="sub-head" style="margin-top:26px">Previsão de cenários múltiplos · próximos candles</div>
+        <div class="pattern-grid" id="cenGrid"></div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Detector de oportunidades emergentes</h3><span>compressão</span></div>
+          <div id="oeCard" style="padding:14px"></div>
+        </div>
+        <div class="sub-head" style="margin-top:26px">Guardas do timing</div>
+        <div class="app-card"><div class="card-head"><h3>Detector de entrada prematura</h3><span>o que falta</span></div>
+          <div class="dy-wrap" id="tmPre"></div>
+        </div>
+        <div class="app-card" style="margin-top:12px"><div class="card-head"><h3>Detector de entrada atrasada</h3><span>perseguição</span></div>
+          <div class="dy-wrap" id="tmLate"></div>
+        </div>
+        <div class="app-card" style="margin-top:12px"><div class="card-head"><h3>Seletor de melhor momento de entrada</h3><span>agora × esperar</span></div>
+          <div id="tmBest"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main><script>
+/* ================= WLP APP · motor de gatilhos + módulos ================= */
+(function () {
+  "use strict";
+
+  var SYMBOL = "BTCUSDT";
+  var CONDITIONS = 9;
+  /* um limite só de confirmação: TF_CFG[tf].th. O THRESHOLD global é apenas o fallback. */
+  var THRESHOLD = 8;
+  var HIST = 6000;
+  var COOLDOWN = 60 * 60 * 1000;
+  var MINGAP = 30 * 60 * 1000;
+  var DAILY_CAP = 4;
+  var RISK_ATR = 1.8;
+  var RISK_GRID = [1.4, 1.8, 2.2];
+  var CONTA = { saldo: 10000, risco: 0.75 }; // preenchido por loadPrefs(): saldo em US$ e % arriscado
+  function money(n) { return Math.round(n).toLocaleString('pt-BR'); }
+
+  var TFS = ["1m", "5m", "15m", "30m", "1h"];
+  var OPERATE = { "1m": true, "5m": true, "15m": false, "30m": false, "1h": false };
+  var TF_HIGHER = {
+    "1m": ["5m", "15m"], "5m": ["15m", "1h"], "15m": ["1h", "4h"],
+    "30m": ["1h", "4h"], "1h": ["4h", "1d"]
+  };
+  var TF_CFG = {
+    "1m":  { th: 8, adx: 30, vol: 2.0, window: 3000, gap: 15 * 60000, cap: 4 },
+    "5m":  { th: 8, adx: 35, vol: 1.4, window: 2500, gap: 60 * 60000, cap: 2 },
+    "15m": { th: 8, adx: 25, vol: 2.0, window: 1500, gap: 90 * 60000, cap: 2 },
+    "30m": { th: 8, adx: 25, vol: 1.4, window: 1000, gap: 120 * 60000, cap: 2 },
+    "1h":  { th: 8, adx: 20, vol: 1.4, window: 1000, gap: 180 * 60000, cap: 2 }
+  };
+  var LS_LOG = "wlp.app.log.v2";
+  var LS_PREF = "wlp.app.prefs.v1";
+  var LS_EV = "wlp.app.events.v1";
+  var BASES = ["https://data-api.binance.vision", "https://api.binance.com"];
+
+  var M = {
+    data: {}, T: {}, sel: "1m", busy: false, fail: 0,
+    feed: [], price: 0, nextClose: 0, series: null, snap: null, stats: null,
+    plan: null, planTf: "1m", riskMult: RISK_ATR, c15: [], chart: [], tf: "1m"
+  };
+  var PREF_DEF = { sound: true, notify: false, saldo: 10000, risco: 0.75, maxDia: 3, maxSeq: 3, news: true, before: 30, after: 15 };
+  var prefs = {};
+  var EV = [];
+
+  function el(id) { return document.getElementById(id); }
+  /* render só do que está na tela: área escondida não recalcula nem redesenha */
+  function shown(id) { var n = el(id); return !!n && !n.hidden; }
+  function fmt(n) {
+    if (!isFinite(n)) return "—";
+    return n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function hhmm(ts) {
+    return new Date(ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  }
+  function hhmmss(ts) {
+    return new Date(ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  }
+  function dayKey(ts) {
+    var d = new Date(ts);
+    return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate();
+  }
+  function pct(v, digits) {
+    if (!isFinite(v)) return "—";
+    return (v > 0 ? "+" : "") + v.toFixed(digits == null ? 2 : digits).replace(".", ",") + "%";
+  }
+  /* volume em BTC com sinal, usado pelo order flow */
+  function btc(v) {
+    if (!isFinite(v)) return "—";
+    return (v > 0 ? "+" : "") + v.toFixed(2).replace(".", ",") + " BTC";
+  }
+  function maxOf(a) { var m = -Infinity; for (var i = 0; i < a.length; i++) if (a[i] > m) m = a[i]; return m; }
+  function minOf(a) { var m = Infinity; for (var i = 0; i < a.length; i++) if (a[i] < m) m = a[i]; return m; }
+
+  /* ---------------- persistência ---------------- */
+  function loadFeed() {
+    try {
+      var raw = localStorage.getItem(LS_LOG);
+      var arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.slice(0, 400) : [];
+    } catch (e) { return []; }
+  }
+  function saveFeed() {
+    try { localStorage.setItem(LS_LOG, JSON.stringify(M.feed.slice(0, 400))); } catch (e) {}
+  }
+  function num(v, def) { var n = +v; return isFinite(n) && n > 0 ? n : def; }
+  function loadPrefs() {prefs = {};
+    for (var k in PREF_DEF) prefs[k] = PREF_DEF[k];
+    try {
+      var raw = localStorage.getItem(LS_PREF);
+      if (raw) {
+        var p = JSON.parse(raw) || {};
+        for (var k2 in PREF_DEF) if (p[k2] !== undefined && p[k2] !== null) prefs[k2] = p[k2];
+      }
+    } catch (e) {}
+    prefs.sound = !!prefs.sound;
+    prefs.notify = !!prefs.notify;
+    prefs.news = prefs.news === undefined ? true : !!prefs.news;
+    prefs.saldo = num(prefs.saldo, PREF_DEF.saldo);
+    prefs.risco = Math.min(5, Math.max(0.1, num(prefs.risco, PREF_DEF.risco)));
+    prefs.maxDia = num(prefs.maxDia, PREF_DEF.maxDia);
+    prefs.maxSeq = Math.round(num(prefs.maxSeq, PREF_DEF.maxSeq));
+    prefs.before = Math.max(0, Math.min(120, isFinite(+prefs.before) ? +prefs.before : PREF_DEF.before));
+    prefs.after = Math.max(0, Math.min(120, isFinite(+prefs.after) ? +prefs.after : PREF_DEF.after));
+    CONTA.saldo = prefs.saldo;
+    CONTA.risco = prefs.risco;
+  }
+  function savePrefs() {
+    CONTA.saldo = prefs.saldo;
+    CONTA.risco = prefs.risco;
+    try { localStorage.setItem(LS_PREF, JSON.stringify(prefs)); } catch (e) {}
+  }
+  function loadEvents() {
+    try {
+      var raw = localStorage.getItem(LS_EV);
+      var arr = raw ? JSON.parse(raw) : [];
+      EV = Array.isArray(arr) ? arr.filter(function (e) { return e && +e.t > 0; }).slice(0, 40) : [];
+    } catch (e) { EV = []; }
+  }
+  function saveEvents() {
+    try { localStorage.setItem(LS_EV, JSON.stringify(EV.slice(0, 40))); } catch (e) {}
+  }
+  /* ---------------- indicadores ---------------- */
+  function ema(vals, period) {
+    var k = 2 / (period + 1), out = new Array(vals.length);
+    out[0] = vals[0];
+    for (var i = 1; i < vals.length; i++) out[i] = vals[i] * k + out[i - 1] * (1 - k);
+    return out;
+  }
+  function sma(vals, period) {
+    var out = new Array(vals.length), sum = 0;
+    for (var i = 0; i < vals.length; i++) {
+      sum += vals[i];
+      if (i >= period) sum -= vals[i - period];
+      out[i] = i >= period - 1 ? sum / period : 0;
+    }
+    return out;
+  }
+  function rsi(closes, period) {
+    var out = new Array(closes.length).fill(50), gain = 0, loss = 0, i, d;
+    for (i = 1; i <= period && i < closes.length; i++) {
+      d = closes[i] - closes[i - 1];
+      if (d >= 0) gain += d; else loss -= d;
+    }
+    gain /= period; loss /= period;
+    out[period] = loss === 0 ? 100 : 100 - 100 / (1 + gain / loss);
+    for (i = period + 1; i < closes.length; i++) {
+      d = closes[i] - closes[i - 1];
+      var g = d > 0 ? d : 0, l = d < 0 ? -d : 0;
+      gain = (gain * (period - 1) + g) / period;
+      loss = (loss * (period - 1) + l) / period;
+      out[i] = loss === 0 ? 100 : 100 - 100 / (1 + gain / loss);
+    }
+    return out;
+  }
+  function macd(closes) {
+    var e12 = ema(closes, 12), e26 = ema(closes, 26);
+    var line = e12.map(function (v, i) { return v - e26[i]; });
+    var sig = ema(line, 9);
+    return { line: line, signal: sig, hist: line.map(function (v, i) { return v - sig[i]; }) };
+  }
+  function atr(candles, period) {
+    var out = new Array(candles.length).fill(0), sum = 0, i, tr;
+    for (i = 1; i < candles.length; i++) {
+      tr = Math.max(
+        candles[i].h - candles[i].l,
+        Math.abs(candles[i].h - candles[i - 1].c),
+        Math.abs(candles[i].l - candles[i - 1].c)
+      );
+      if (i <= period) { sum += tr; if (i === period) out[i] = sum / period; }
+      else out[i] = (out[i - 1] * (period - 1) + tr) / period;
+    }
+    return out;
+  }
+  function adx(candles, period) {
+    var n = candles.length;
+    var out = new Array(n).fill(0), dipOut = new Array(n).fill(0), dinOut = new Array(n).fill(0);
+    if (n < period * 2 + 2) return { adx: out, dip: dipOut, din: dinOut };
+
+    var tr = new Array(n).fill(0), pdm = new Array(n).fill(0), ndm = new Array(n).fill(0);
+    for (var i = 1; i < n; i++) {
+      var up = candles[i].h - candles[i - 1].h;
+      var dn = candles[i - 1].l - candles[i].l;
+      pdm[i] = up > dn && up > 0 ? up : 0;
+      ndm[i] = dn > up && dn > 0 ? dn : 0;
+      tr[i] = Math.max(
+        candles[i].h - candles[i].l,
+        Math.abs(candles[i].h - candles[i - 1].c),
+        Math.abs(candles[i].l - candles[i - 1].c)
+      );
+    }
+
+    var trS = 0, pS = 0, nS = 0;
+    for (var k = 1; k <= period; k++) { trS += tr[k]; pS += pdm[k]; nS += ndm[k]; }
+
+    var dxIdx = [], dxVal = [];
+    for (var j2 = period + 1; j2 < n; j2++) {
+      trS = trS - trS / period + tr[j2];
+      pS = pS - pS / period + pdm[j2];
+      nS = nS - nS / period + ndm[j2];
+      var dip = trS > 0 ? (100 * pS) / trS : 0;
+      var din = trS > 0 ? (100 * nS) / trS : 0;
+      var sum = dip + din;
+      dipOut[j2] = dip;
+      dinOut[j2] = din;
+      dxIdx.push(j2);
+      dxVal.push(sum > 0 ? (100 * Math.abs(dip - din)) / sum : 0);
+    }
+
+    if (dxVal.length >= period) {
+      var first = 0;
+      for (var f = 0; f < period; f++) first += dxVal[f];
+      var val = first / period;
+      out[dxIdx[period - 1]] = val;
+      for (var q = period; q < dxVal.length; q++) {
+        val = (val * (period - 1) + dxVal[q]) / period;
+        out[dxIdx[q]] = val;
+      }
+    }
+    return { adx: out, dip: dipOut, din: dinOut };
+  }
+
+  function buildHtfMap(c15, c1h) {
+    var map = new Array(c15.length).fill(-1), k = 0;
+    for (var i = 0; i < c15.length; i++) {
+      while (k + 1 < c1h.length && c1h[k + 1].t <= c15[i].t) k++;
+      map[i] = c1h[k] && c1h[k].t <= c15[i].t ? k : -1;
+    }
+    return map;
+  }
+
+  function computeSeries(c15, c1h, c4h) {
+    var closes = c15.map(function (k) { return k.c; });
+    var highs = c15.map(function (k) { return k.h; });
+    var lows = c15.map(function (k) { return k.l; });
+    var vols = c15.map(function (k) { return k.v; });
+    var hc = c1h.map(function (k) { return k.c; });
+    var c4 = c4h.map(function (k) { return k.c; });
+    var d = adx(c15, 14);
+    var n0 = c15.length, j, k2;
+    var sm20 = sma(closes, 20), bu = new Array(n0), bl = new Array(n0);
+    for (j = 0; j < n0; j++) {
+      if (j < 19) { bu[j] = 0; bl[j] = 0; continue; }
+      var sq = 0;
+      for (k2 = j - 19; k2 <= j; k2++) sq += (closes[k2] - sm20[j]) * (closes[k2] - sm20[j]);
+      var sd = Math.sqrt(sq / 20);
+      bu[j] = sm20[j] + 2 * sd; bl[j] = sm20[j] - 2 * sd;
+    }
+    var vw = new Array(n0), cumPV = 0, cumV = 0, dayK = -1;
+    for (j = 0; j < n0; j++) {
+      var dk = Math.floor(c15[j].t / 86400000);
+      if (dk !== dayK) { dayK = dk; cumPV = 0; cumV = 0; }
+      cumPV += (highs[j] + lows[j] + closes[j]) / 3 * vols[j]; cumV += vols[j];
+      vw[j] = cumV > 0 ? cumPV / cumV : closes[j];
+    }
+    var pv = [];
+    for (j = 3; j < n0 - 3; j++) {
+      var isH = true, isL = true;
+      for (k2 = j - 3; k2 <= j + 3; k2++) {
+        if (k2 === j) continue;
+        if (highs[k2] > highs[j]) isH = false;
+        if (lows[k2] < lows[j]) isL = false;
+      }
+      if (isH && !isL) pv.push({ j: j, t: "H", p: highs[j] });
+      else if (isL && !isH) pv.push({ j: j, t: "L", p: lows[j] });
+    }
+    var pvN = new Array(n0), ptr = 0;
+    for (j = 0; j < n0; j++) {
+      while (ptr < pv.length && pv[ptr].j <= j - 3) ptr++;
+      pvN[j] = ptr;
+    }
+    return {
+      e8: ema(closes, 8), e17: ema(closes, 17), bu: bu, bl: bl, vw: vw, pv: pv, pvN: pvN,
+      c15: c15, closes: closes, highs: highs, lows: lows, vols: vols,
+      e21: ema(closes, 21), e55: ema(closes, 55), e9: ema(closes, 9), e21m: ema(closes, 21), pc: new Array(n0),
+      r: rsi(closes, 14), m: macd(closes), a: atr(c15, 14), av: sma(vols, 20),
+      adx: d.adx, dip: d.dip, din: d.din,
+      he21: ema(hc, 21), he55: ema(hc, 55),
+      he4_21: ema(c4, 21), he4_55: ema(c4, 55),
+      htf: buildHtfMap(c15, c1h),
+      htf4: buildHtfMap(c15, c4h),
+      n: c15.length
+    };
+  }
+
+  /* ---------------- estratégias de preço (pivôs, Fibonacci, SMC, price action) ---------------- */
+  function altPivots(s, i, K) {
+    var out = [], c = s.pvN[i] - 1;
+    for (; c >= 0 && out.length < K && s.pv[c].j >= i - 150; c--) {
+      var q = s.pv[c], last = out[out.length - 1];
+      if (last && last.t === q.t) {
+        if ((q.t === "H" && q.p > last.p) || (q.t === "L" && q.p < last.p)) out[out.length - 1] = q;
+      } else out.push(q);
+    }
+    return out;
+  }
+
+  function setupSide(s, i, d, P) {
+    var out = [], fib = null;
+    var A = s.a[i];
+    if (!(A > 0)) return { list: out, fib: null, room: true };
+    var cs = s.c15;
+    function H(k) { return d > 0 ? s.highs[k] : -s.lows[k]; }
+    function L(k) { return d > 0 ? s.lows[k] : -s.highs[k]; }
+    function C(k) { return d * s.closes[k]; }
+    function O(k) { return d * cs[k].o; }
+    function T(arr, k) { return d * arr[k]; }
+    function rr(k) { return d > 0 ? s.r[k] : 100 - s.r[k]; }
+    function lbl(a, b) { return d > 0 ? a : b; }
+    function add(n, g, det) { out.push({ n: n, g: g, d: det }); }
+    function has(n) { for (var q = 0; q < out.length; q++) if (out[q].n.indexOf(n) === 0) return true; return false; }
+    var c = C(i), o = O(i), bull = c > o;
+    var wantLow = d > 0 ? "L" : "H";
+    var pv = P.map(function (q) { return { j: q.j, low: q.t === wantLow, p: d * q.p }; });
+    function nth(low, n) {
+      var cnt = 0;
+      for (var q = 0; q < pv.length; q++) if (pv[q].low === low) { if (cnt === n) return pv[q]; cnt++; }
+      return null;
+    }
+    var SH1 = nth(false, 0), SH2 = nth(false, 1), SL1 = nth(true, 0), SL2 = nth(true, 1);
+    var e8 = T(s.e8, i), e17 = T(s.e17, i), e21 = T(s.e21, i), e55 = T(s.e55, i);
+    var minL2 = Math.min(L(i), L(i - 1));
+    var k, m, q;
+
+    /* 1. estrutura de mercado: BOS / CHOCH / MSS */
+    if (SH1 && c > SH1.p && i - SH1.j <= 60) {
+      var crossed = false;
+      for (k = i - 2; k <= i; k++) if (C(k) > SH1.p && C(k - 1) <= SH1.p) crossed = true;
+      if (crossed) {
+        var bearS = SH2 && SL1 && SL2 && SH1.p < SH2.p && SL1.p < SL2.p;
+        var disp = false;
+        for (k = i - 2; k <= i; k++) if (C(k) - O(k) >= 1.2 * A) disp = true;
+        if (bearS) add(disp ? "MSS" : "CHOCH", "Estrutura", lbl("virada de baixa para alta", "virada de alta para baixa") + (disp ? " com deslocamento" : ""));
+        else if (SL1 && SL2 && SL1.p >= SL2.p) add("BOS", "Estrutura", "rompeu o último " + lbl("topo", "fundo") + " a favor da tendência");
+      }
+    }
+
+    /* 2. varredura de liquidez / stop hunt */
+    if (SL1 && i - SL1.j <= 60 && bull) {
+      for (k = i - 2; k <= i; k++) {
+        if (L(k) < SL1.p && C(k) > SL1.p && (Math.min(O(k), C(k)) - L(k)) >= 0.3 * A) {
+          add("Sweep de liquidez", "Liquidez", "varreu os stops abaixo de " + fmt(d * SL1.p) + " e voltou");
+          break;
+        }
+      }
+    }
+
+    /* 3. order block / zona de oferta e demanda */
+    for (k = i - 3; k >= Math.max(3, i - 40); k--) {
+      if (!(C(k) < O(k))) continue;
+      var imp = false;
+      for (m = k + 1; m <= k + 3 && m < i; m++) if (C(m) > H(k) && C(m) - L(k) >= 1.5 * s.a[k]) { imp = true; break; }
+      if (!imp) continue;
+      var zt = H(k), zb = L(k), okz = true;
+      for (m = k + 4; m < i; m++) if (C(m) < zb || L(m) <= zt) { okz = false; break; }
+      if (!okz) continue;
+      if (L(i) <= zt && L(i) >= zb - 0.3 * A && c > zb && bull) {
+        add("Order Block", "Zona", "primeiro reteste da zona " + lbl("de demanda", "de oferta") + " " + fmt(d * zb) + " – " + fmt(d * zt));
+        break;
+      }
+    }
+
+    /* 4. fair value gap */
+    for (k = i - 3; k >= Math.max(1, i - 30); k--) {
+      var gb = H(k), gt = L(k + 2);
+      if (gt - gb < 0.3 * A) continue;
+      if (!(C(k + 1) > O(k + 1) && C(k + 1) - O(k + 1) >= 0.8 * A)) continue;
+      var okg = true;
+      for (m = k + 3; m < i; m++) if (L(m) <= gb) { okg = false; break; }
+      if (!okg) continue;
+      if (L(i) <= gt && c > gb && bull) {
+        add("FVG", "Zona", "reteste do gap " + fmt(d * gb) + " – " + fmt(d * gt));
+        break;
+      }
+    }
+
+    /* 5. Fibonacci: uma leitura só — retração 50–82% com golden pocket / OTE e confluência */
+    var hI = -1;
+    for (q = 0; q < Math.min(2, pv.length); q++) if (!pv[q].low) { hI = q; break; }
+    if (hI >= 0 && pv[hI + 1] && pv[hI + 1].low) {
+      var fb = pv[hI], fa = pv[hI + 1], leg = fb.p - fa.p;
+      if (leg >= 2.5 * A && i - fb.j <= 80) {
+        var mn = Infinity, mj = -1;
+        for (k = fb.j; k <= i; k++) if (L(k) < mn) { mn = L(k); mj = k; }
+        if (mn > fa.p && mj >= i - 1) {
+          var depth = (fb.p - mn) / leg;
+          if (depth >= 0.5 && depth <= 0.82 && c > fb.p - 0.786 * leg && bull) {
+            var conf = Math.abs(e21 - mn) <= 0.5 * A || Math.abs(e55 - mn) <= 0.5 * A || has("Order Block") || has("FVG");
+            var nm = depth >= 0.6 ? "Golden Pocket / OTE" : "Fibonacci 50%";
+            if (conf) nm += " + confluência";
+            add(nm, "Fibonacci", "retração " + (depth * 100).toFixed(1).replace(".", ",") + "% do movimento " +
+              fmt(d * fa.p) + " → " + fmt(d * fb.p));
+            fib = {
+              r50: d * (fb.p - 0.5 * leg), r618: d * (fb.p - 0.618 * leg), r786: d * (fb.p - 0.786 * leg),
+              e1272: d * (fb.p + 0.272 * leg), e1618: d * (fb.p + 0.618 * leg),
+              tb1272: d * (mn + 1.272 * leg), tb1618: d * (mn + 1.618 * leg)
+            };
+          }
+        }
+      }
+    }
+
+    /* 6. EMA 8 × 17, pullback de tendência */
+    if (e8 > e17 && c > e55 && bull) {
+      for (k = i - 3; k <= i - 1; k++) if (T(s.e8, k) <= T(s.e17, k)) { add("EMA 8 × 17", "Tendência", "EMA 8 cruzou " + lbl("para cima", "para baixo") + " da EMA 17"); break; }
+    }
+    if (e21 > e55 && e8 > e17 && minL2 <= e21 + 0.1 * A && c > e21 && bull) {
+      add("Pullback de tendência", "Tendência", "reteste da EMA 21 com EMA 8 e 17 alinhadas");
+    }
+
+    /* 7. linhas de tendência, canal, cunha */
+    var slL = null, slH = null;
+    if (SL1 && SL2 && SL1.j - SL2.j >= 6) slL = (SL1.p - SL2.p) / (SL1.j - SL2.j);
+    if (SH1 && SH2 && SH1.j - SH2.j >= 6) slH = (SH1.p - SH2.p) / (SH1.j - SH2.j);
+    if (slL !== null && slL > 0 && i - SL1.j <= 50) {
+      var lnL = SL1.p + slL * (i - SL1.j), okl = true;
+      for (k = SL1.j + 1; k < i; k++) if (C(k) < SL1.p + slL * (k - SL1.j) - 0.3 * A) { okl = false; break; }
+      if (okl && minL2 <= lnL + 0.2 * A && c > lnL && bull) {
+        var par = slH !== null && slH > 0 && Math.abs(slH - slL) <= 0.25 * Math.max(slH, slL);
+        add(par ? lbl("Canal de alta", "Canal de baixa") : lbl("Linha de tendência de alta", "Linha de tendência de baixa"), "Tendência", "tocou a linha e rejeitou");
+      }
+    }
+    if (slH !== null && slH < 0 && i - SH1.j <= 60) {
+      var lnH = SH1.p + slH * (i - SH1.j), lnH1 = SH1.p + slH * (i - 1 - SH1.j);
+      if (c > lnH && C(i - 1) <= lnH1 && bull) {
+        var wedge = slL !== null && slL < 0 && slH < slL;
+        add(wedge ? lbl("Cunha descendente", "Cunha ascendente") : lbl("Rompimento de LTB", "Rompimento de LTA"), "Rompimento", "fechou além da linha de tendência");
+      }
+    }
+
+    /* 8. rompimento + reteste, suporte e resistência */
+    for (q = 0; q < pv.length && q < 8; q++) {
+      if (pv[q].low) continue;
+      var L0 = pv[q].p, mb = -1;
+      for (k = pv[q].j + 3; k <= i - 2; k++) if (C(k) > L0 + 0.1 * A && C(k - 1) <= L0) { mb = k; break; }
+      if (mb < 0 || i - mb > 40) continue;
+      var okb = true;
+      for (k = mb; k < i; k++) if (C(k) < L0 - 0.3 * A) { okb = false; break; }
+      if (okb && minL2 <= L0 + 0.25 * A && minL2 >= L0 - 0.4 * A && c > L0 && bull) {
+        add("Rompimento + reteste", "Rompimento", "voltou em " + fmt(d * L0) + " e segurou");
+        break;
+      }
+    }
+    if (SL1 && SL2 && Math.abs(SL1.p - SL2.p) <= 0.35 * A && SL1.j - SL2.j >= 5 && i - SL1.j <= 80) {
+      var lv = (SL1.p + SL2.p) / 2;
+      if (minL2 <= lv + 0.25 * A && minL2 >= lv - 0.4 * A && c > lv && bull) {
+        add(lbl("Suporte testado", "Resistência testada"), "Nível", "3º toque em " + fmt(d * lv));
+      }
+    }
+
+    /* 9. divergência RSI / MACD */
+    if (SL1 && SL2 && SL1.p < SL2.p && i - SL1.j <= 30 && SL1.j - SL2.j >= 5 && SL1.j - SL2.j <= 60) {
+      var dr = rr(SL1.j) > rr(SL2.j) + 2;
+      var h1 = T(s.m.hist, SL1.j), h2 = T(s.m.hist, SL2.j);
+      var dm = h1 > h2 && h2 < 0;
+      var lowSince = Infinity;
+      for (k = SL1.j; k <= i; k++) if (L(k) < lowSince) lowSince = L(k);
+      if ((dr || dm) && bull && c > H(i - 1) && lowSince >= SL1.p - 0.2 * A) {
+        add(lbl("Divergência de alta", "Divergência de baixa"), "Reversão", (dr ? "RSI" : "MACD") + " " + lbl("subindo", "caindo") + " com preço fazendo novo extremo");
+      }
+    }
+
+    /* 10. retorno à média: Bollinger e VWAP */
+    var bl0 = d > 0 ? s.bl[i] : -s.bu[i], bl1 = d > 0 ? s.bl[i - 1] : -s.bu[i - 1];
+    if (bl0 && (L(i) < bl0 || L(i - 1) < bl1) && c > bl0 && bull && rr(i - 1) <= 40) {
+      add("Bollinger (retorno à média)", "Reversão", "rejeitou a banda " + lbl("inferior", "superior") + " com RSI esticado");
+    }
+    var vw = T(s.vw, i);
+    if (e21 > e55 && c > vw && minL2 <= vw + 0.15 * A && minL2 >= vw - 0.5 * A && bull) {add("VWAP", "Tendência", "reteste do VWAP do dia a favor da tendência");
+    }
+
+    /* 11. price action: engolfo, martelo, momentum */
+    if (i >= 2) {
+      var oP = O(i - 1), cP = C(i - 1), oN = O(i), cN = C(i);
+      if (cN > oN && cP < oP && oN <= cP && cN >= oP && rr(i) < 65) add("Price Action · engolfo", "Reversão", "candle de confirmação engolfou o anterior, RSI " + Math.round(rr(i)));
+      var bodyM = Math.abs(cN - oN), wickM = Math.min(cN, oN) - L(i);
+      if (bodyM > 0 && wickM >= 2 * bodyM && rr(i) < 40) add("Reversão · martelo", "Reversão", "pavio de rejeição com 2× o corpo, RSI " + Math.round(rr(i)));
+      var adxN = s.adx[i];
+      var dipOK = d > 0 ? s.dip[i] > s.din[i] : s.din[i] > s.dip[i];
+      if (adxN >= 25 && dipOK && T(s.e8, i) > T(s.e17, i) && rr(i) > 55 && rr(i) < 75) add("Momentum", "Tendência", "ADX " + Math.round(adxN) + " com DI a favor, EMA 8 acima da 17, RSI " + Math.round(rr(i)));
+      var cruzou21 = false, kk2;
+      for (kk2 = i - 3; kk2 <= i - 1; kk2++) if (T(s.e21, kk2) <= T(s.e55, kk2)) cruzou21 = true;
+      if (cruzou21 && T(s.e21, i) > T(s.e55, i)) add("EMA 21 × 55", "Tendência", "EMA 21 cruzou " + lbl("para cima", "para baixo") + " a EMA 55 nos últimos 3 candles");
+    }
+
+    /* espaço até o próximo obstáculo: ao menos 1,4× ATR (relação risco/retorno) */
+    (function () {
+      /* BOS + retorno: rompeu o último topo (compra) ou fundo (venda) e voltou a testar o nível */
+      var want = d > 0 ? false : true, hp = null;
+      for (var q2 = pv.length - 1; q2 >= 0; q2--) if (pv[q2].low === want && pv[q2].j <= i - 3) { hp = pv[q2]; break; }
+      if (!hp || i - hp.j > 40) return;
+      var rompeu = false;
+      for (var k3 = hp.j + 1; k3 <= i - 1; k3++) if (C(k3) > hp.p) { rompeu = true; break; }
+      if (rompeu && C(i) > hp.p - 0.4 * A && C(i) < hp.p + 1.2 * A && C(i) > O(i)) add("BOS + retorno", "Estrutura", "rompeu " + fmt(d * hp.p) + " e voltou a testar o nível");
+    })();
+    var room = true;
+    for (q = 0; q < pv.length && q < 8; q++) if (!pv[q].low && pv[q].p > c && pv[q].p - c < 1.4 * A) { room = false; break; }
+    return { list: out, fib: fib, room: room };
+  }
+
+  function setupsAt(s, i) {
+    if (!s.sc) s.sc = new Array(s.n);
+    if (s.sc[i]) return s.sc[i];
+    var P = altPivots(s, i, 10);
+    s.sc[i] = { long: setupSide(s, i, 1, P), short: setupSide(s, i, -1, P) };
+    return s.sc[i];
+  }
+
+  /* ===== padrões de candle e preço (função pura: serve à área de Padrões e à medição no histórico) ===== */
+function padroesEm(c, S, n) {
+  if (!c || n < 3 || n >= c.length) return [];
+  /* memoização: evalAt, backtest e as três áreas pedem o mesmo candle várias vezes */
+  if (S && S.pc && S.pc[n]) return S.pc[n];
+  var k = c[n], p = c[n - 1];
+  var body = function (x) { return Math.abs(x.c - x.o); };
+  var range = function (x) { return Math.max(1e-9, x.h - x.l); };
+  var e21 = S && S.e21 ? S.e21 : [];
+  var found = [];
+  var rHi = -Infinity, rLo = Infinity, rr0;
+  for (rr0 = n - 20; rr0 < n; rr0++) { if (c[rr0].h > rHi) rHi = c[rr0].h; if (c[rr0].l < rLo) rLo = c[rr0].l; }
+    if (p.c < p.o && k.c > k.o && k.c > p.o && k.o < p.c) found.push(["Engolfo de alta", "up", "candle de força comprando a queda"]);
+    if (p.c > p.o && k.c < k.o && k.c < p.o && k.o > p.c) found.push(["Engolfo de baixa", "down", "candle de força vendendo a alta"]);
+    if (body(k) <= range(k) * 0.34 && (Math.min(k.o, k.c) - k.l) >= body(k) * 2 && k.c < e21[n]) found.push(["Pin Bar de alta (martelo)", "up", "rejeição de fundo abaixo da EMA 21"]);
+    if (body(k) <= range(k) * 0.34 && (k.h - Math.max(k.o, k.c)) >= body(k) * 2 && k.c > e21[n]) found.push(["Pin Bar de baixa (estrela cadente)", "down", "rejeição de topo acima da EMA 21"]);
+    if (k.c > rHi) found.push(["Rompimento de topo", "up", "fechou acima da máxima de 20 candles"]);
+    if (k.c < rLo) found.push(["Rompimento de fundo", "down", "fechou abaixo da mínima de 20 candles"]);
+
+    /* ===== padrões de reversão, continuação e scalping ===== */
+    var srs = S || {}, A = srs.a ? srs.a[n] : 0, vw = srs.vw ? srs.vw[n] : 0;
+    var pvs = srs.pv ? (srs.pvN && srs.pvN[n] != null ? srs.pv.slice(0, srs.pvN[n]) : srs.pv.filter(function (q) { return q.j < n; })) : [];
+    var hiP = pvs.filter(function (q) { return q.t === "H"; }), loP = pvs.filter(function (q) { return q.t === "L"; });
+    var vols = (srs.vols && srs.vols.length === c.length) ? srs.vols : c.map(function (x) { return x.v || 0; });
+    var avgV = function (a, b) { var t = 0; for (var q = a; q <= b; q++) t += vols[q]; return t / Math.max(1, b - a + 1); };
+    var volOK = avgV(n - 20, n - 1) > 0 ? vols[n] >= 1.5 * avgV(n - 20, n - 1) : false;
+    var mxR = function (a, b) { var m = -Infinity; for (var q = a; q <= b; q++) m = Math.max(m, c[q].h); return m; };
+    var mnR = function (a, b) { var m = Infinity; for (var q = a; q <= b; q++) m = Math.min(m, c[q].l); return m; };
+
+    if (A > 0 && hiP.length >= 2) {
+      var h1 = hiP[hiP.length - 2], h2 = hiP[hiP.length - 1];
+      if (Math.abs(h1.p - h2.p) <= 0.5 * A && n - h2.j <= 60) {
+        var nkL = loP.filter(function (q) { return q.j > h1.j && q.j < h2.j; });
+        if (nkL.length) {
+          var neck = Math.min.apply(null, nkL.map(function (q) { return q.p; }));
+          if (k.c < neck) found.push(["Double Top", "down", "dois topos em " + fmt(h1.p) + " · rompeu o pescoço em " + fmt(neck)]);
+        }
+      }
+    }
+    if (A > 0 && loP.length >= 2) {
+      var l1 = loP[loP.length - 2], l2 = loP[loP.length - 1];
+      if (Math.abs(l1.p - l2.p) <= 0.5 * A && n - l2.j <= 60) {
+        var nkH = hiP.filter(function (q) { return q.j > l1.j && q.j < l2.j; });
+        if (nkH.length) {
+          var neckB = Math.max.apply(null, nkH.map(function (q) { return q.p; }));
+          if (k.c > neckB) found.push(["Double Bottom", "up", "dois fundos em " + fmt(l1.p) + " · rompeu o pescoço em " + fmt(neckB)]);
+        }
+      }
+    }
+    if (pvs.length >= 3) {
+      var a3 = pvs[pvs.length - 3], b3 = pvs[pvs.length - 2], c3 = pvs[pvs.length - 1];
+      if (a3.t === "H" && b3.t === "L" && c3.t === "H" && c3.p < a3.p && k.c < b3.p) found.push(["1-2-3 Reversal", "down", "topo " + fmt(a3.p) + " · fundo " + fmt(b3.p) + " · topo mais baixo " + fmt(c3.p) + " · rompeu o 2"]);
+      if (a3.t === "L" && b3.t === "H" && c3.t === "L" && c3.p > a3.p && k.c > b3.p) found.push(["1-2-3 Reversal", "up", "fundo " + fmt(a3.p) + " · topo " + fmt(b3.p) + " · fundo mais alto " + fmt(c3.p) + " · rompeu o 2"]);
+    }
+    if (A > 0 && n >= 16) {
+      var mv = c[n - 6].c - c[n - 15].c, rg5 = mxR(n - 4, n) - mnR(n - 4, n);
+      if (Math.abs(mv) >= 3 * A && rg5 <= 0.6 * Math.abs(mv)) {
+        if (mv > 0 && k.c >= mnR(n - 4, n) + 0.5 * rg5) found.push(["Bandeira de alta", "up", "impulso de alta e consolidação curta, rompendo para cima"]);
+        if (mv < 0 && k.c <= mxR(n - 4, n) - 0.5 * rg5) found.push(["Bandeira de baixa", "down", "impulso de baixa e consolidação curta, rompendo para baixo"]);
+      }
+    }
+    if (A > 0 && n >= 8) {
+      var cons = mxR(n - 6, n - 1) - mnR(n - 6, n - 1);
+      if (cons <= 1.0 * A) {
+        if (k.c > mxR(n - 6, n - 1)) found.push(["Rompimento de consolidação", "up", "faixa de " + fmt(cons) + " nos últimos 6 candles e fechou acima"]);
+        if (k.c < mnR(n - 6, n - 1)) found.push(["Rompimento de consolidação", "down", "faixa de " + fmt(cons) + " nos últimos 6 candles e fechou abaixo"]);
+      }
+    }
+    if (n >= 3) {
+      var mae = c[n - 2], ins = p.h < mae.h && p.l > mae.l;
+      if (ins && k.c > mae.h) found.push(["Inside bar breakout de alta", "up", "candle interno rompeu a máxima da barra-mãe"]);
+      if (ins && k.c < mae.l) found.push(["Inside bar breakout de baixa", "down", "candle interno rompeu a mínima da barra-mãe"]);
+    }
+    if (n >= 21 && volOK && k.c > mxR(n - 20, n - 1)) found.push(["Rompimento com volume de alta", "up", "fechou acima de 20 candles com volume acima de 1,5×"]);
+    if (n >= 21 && volOK && k.c < mnR(n - 20, n - 1)) found.push(["Rompimento com volume de baixa", "down", "fechou abaixo de 20 candles com volume acima de 1,5×"]);
+    if (vw > 0 && k.l <= vw && k.h >= vw) {
+      var wickUp = vw - k.l, wickDn = k.h - vw;
+      if (k.c > vw && wickUp >= body(k)) found.push(["VWAP rejeitada (compra)", "up", "pavio abaixo do VWAP " + fmt(vw) + " e fechou acima"]);
+      if (k.c < vw && wickDn >= body(k)) found.push(["VWAP rejeitada (venda)", "down", "pavio acima do VWAP " + fmt(vw) + " e fechou abaixo"]);
+    }
+    if (n >= 22) {
+      var lo20 = mnR(n - 21, n - 1), hi20 = mxR(n - 21, n - 1);
+      if (k.l < lo20 && k.c > lo20) found.push(["Spring (Wyckoff)", "up", "furou o fundo de 20 candles e voltou para dentro"]);
+      if (k.h > hi20 && k.c < hi20) found.push(["Upthrust (Wyckoff)", "down", "furou o topo de 20 candles e voltou para dentro"]);
+    }
+
+    /* ===== rompimento falso, exaustão e divergência de volume ===== */
+    if (n >= 21) {
+      var hh20 = mxR(n - 21, n - 1), ll20 = mnR(n - 21, n - 1);
+      if (k.h > hh20 && k.c < hh20) {
+        found.push(["Rompimento falso de alta", "down", "furou " + fmt(hh20) + " e fechou de volta abaixo: armadilha para comprados"]);
+      }
+      if (k.l < ll20 && k.c > ll20) {
+        found.push(["Rompimento falso de baixa", "up", "furou " + fmt(ll20) + " e fechou de volta acima: armadilha para vendidos"]);
+      }
+    }
+    if (A > 0 && n >= 21) {
+      var rng = range(k), climax = vols[n] >= 2.4 * avgV(n - 20, n - 1);
+      if (climax && body(k) < rng * 0.5) {
+        if (k.h >= mxR(n - 21, n - 1) && (k.c - k.l) < rng * 0.55) found.push(["Exaustão de alta", "down", "clímax de volume no topo com fechamento fraco"]);
+        if (k.l <= mnR(n - 21, n - 1) && (k.h - k.c) < rng * 0.55) found.push(["Exaustão de baixa", "up", "clímax de volume no fundo com fechamento forte"]);
+      }
+    }
+    if (n >= 41) {
+      var hA = mxR(n - 20, n - 1), hB = mxR(n - 40, n - 21);
+      var lA = mnR(n - 20, n - 1), lB = mnR(n - 40, n - 21);
+      var vA = avgV(n - 20, n - 1), vB = avgV(n - 40, n - 21);
+      if (vB > 0 && vA < vB * 0.82) {
+        if (k.c > hA && hA >= hB) found.push(["Divergência de volume de alta", "down", "novo topo com volume " + Math.round((1 - vA / vB) * 100) + "% menor: compra perdendo força"]);
+        if (k.c < lA && lA <= lB) found.push(["Divergência de volume de baixa", "up", "novo fundo com volume " + Math.round((1 - vA / vB) * 100) + "% menor: venda perdendo força"]);
+      }
+    }
+    if (n >= 3) {
+      var mins = ((k.t / 60000) % 1440 + 1440) % 1440, opens = [0, 480, 810], op = 0;
+      for (var q5 = 0; q5 < opens.length; q5++) if (opens[q5] <= mins) op = opens[q5];
+      var sStart = k.t - (mins - op) * 60000 - (k.t % 60000), sEnd = sStart + 15 * 60000;
+      if (k.t >= sEnd) {
+        var oH = -Infinity, oL = Infinity, got = 0;
+        for (var q6 = n; q6 >= 0 && c[q6].t >= sStart; q6--) if (c[q6].t < sEnd) { got++; oH = Math.max(oH, c[q6].h); oL = Math.min(oL, c[q6].l); }
+        if (got) {
+          if (k.c > oH) found.push(["Opening Range Breakout de alta", "up", "primeiros 15 min da sessão: máxima " + fmt(oH)]);
+          if (k.c < oL) found.push(["Opening Range Breakout de baixa", "down", "primeiros 15 min da sessão: mínima " + fmt(oL)]);
+        }
+      }
+    }
+
+  var patOut = found.map(function (f) { return { n: f[0], b: f[1], d: f[2] }; });
+  if (S && S.pc) S.pc[n] = patOut;
+  return patOut;
+}
+
+/* ===== medição dos padrões no histórico carregado: treino (70%) e validação (30%) ===== */
+var PW_H = 20;
+function medirPadroes(s) {
+  var tab = {}, base = { tr: { long: [0, 0], short: [0, 0] }, va: { long: [0, 0], short: [0, 0] } };
+  if (!s || !s.n || s.n < 200 || !s.c15) return tab;
+  var key = s.n + "|" + (s.c15[s.n - 1] ? s.c15[s.n - 1].t : 0);
+  if (s.pwKey === key && s.pwTab) return s.pwTab;
+  /* mede os últimos 900 candles: mesma leitura estatística com uma fração do custo */
+  var from = Math.max(90, s.n - 900);
+  var split = from + Math.floor((s.n - from) * 0.7), i;
+  function fwd(i, long) {
+    var atr = s.a[i]; if (!(atr > 0)) return 0;
+    var e = s.closes[i], rk = atr * RISK_ATR, lim = Math.min(s.n, i + 1 + PW_H);
+    for (var j = i + 1; j < lim; j++) {
+      var bar = s.c15[j];
+      if (long) { if (bar.l <= e - rk) return 0; if (bar.h >= e + rk) return 1; }
+      else { if (bar.h >= e + rk) return 0; if (bar.l <= e - rk) return 1; }
+    }
+    return 0;
+  }
+  for (i = from; i < s.n - PW_H - 1; i++) {
+    var per = i < split ? 'tr' : 'va';
+    var wl = fwd(i, true), ws = fwd(i, false);
+    base[per].long[0]++; base[per].long[1] += wl;
+    base[per].short[0]++; base[per].short[1] += ws;
+    var pads = padroesEm(s.c15, s, i);
+    for (var q = 0; q < pads.length; q++) {
+      var pd = pads[q]; if (pd.b === 'neutral') continue;
+      var side = pd.b === 'up' ? 'long' : 'short', key = pd.n + '|' + side;
+      var o = tab[key] || (tab[key] = { tr: [0, 0], va: [0, 0] });
+      o[per][0]++; o[per][1] += (side === 'long' ? wl : ws);
+    }
+  }
+  Object.keys(tab).forEach(function (key) {
+    var side = key.split('|')[1], o = tab[key];
+    var bT = base.tr[side], bV = base.va[side];
+    var rT = o.tr[0] ? o.tr[1] / o.tr[0] : 0, rV = o.va[0] ? o.va[1] / o.va[0] : 0;
+    var baseT = bT[0] ? bT[1] / bT[0] : 0, baseV = bV[0] ? bV[1] / bV[0] : 0;
+    var liftT = rT - baseT, liftV = rV - baseV;
+    var ok = o.tr[0] >= 20 && o.va[0] >= 10 && Math.abs(liftT) >= 0.05 && Math.abs(liftV) >= 0.03 && ((liftT > 0) === (liftV > 0));
+    tab[key] = { n: o.tr[0], nv: o.va[0], rate: rT, rateV: rV, base: baseT, baseV: baseV, liftT: liftT, liftV: liftV,
+                 ok: ok, lift: ok ? (liftT + liftV) / 2 : 0 };
+  });
+  s.pwKey = key; s.pwTab = tab;
+  return tab;
+}
+function patConf(s, pads, long) {
+  var pos = false, neg = false, pw = s && s.pw ? s.pw : null;
+  if (!pw) return { pos: false, neg: false };
+  for (var q = 0; q < pads.length; q++) {
+    var pd = pads[q]
