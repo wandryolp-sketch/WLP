@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WLP · Montar WLP.html</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #0b0e13; color: #e6e9f0; font-family: 'Segoe UI', system-ui, sans-serif; min-height: 100vh; display: flex; align-items: center; justify-content: center; }
+  .box { background: #11151d; border: 1px solid #1e2530; border-radius: 12px; padding: 32px; max-width: 480px; width: 92%; text-align: center; }
+  h1 { font-size: 20px; margin-bottom: 6px; }
+  p { color: #8a93a6; font-size: 13px; line-height: 1.6; margin-bottom: 20px; }
+  #bar { height: 6px; background: #1a2029; border-radius: 3px; overflow: hidden; margin-bottom: 12px; }
+  #bar i { display: block; height: 100%; width: 0; background: #4f8dff; transition: width .2s; }
+  #st { font-size: 12px; color: #8a93a6; min-height: 18px; margin-bottom: 16px; }
+  a.btn, button.btn { display: inline-block; background: #4f8dff; color: #fff; border: 0; border-radius: 8px; padding: 12px 26px; font-size: 14px; cursor: pointer; text-decoration: none; }
+  a.btn[disabled], button.btn[disabled] { background: #232a36; color: #5a6474; cursor: not-allowed; }
+  .ok { color: #2ecc71; }
+  .er { color: #ff5c5c; }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>WLP · World Liquidity Protocol</h1>
+  <p>Baixe o arquivo único <strong>WLP.html</strong> (328.175 bytes), pronto para abrir no navegador.<br>As 10 partes em <code>parts/</code> são unidas automaticamente.</p>
+  <div id="bar"><i id="barI"></i></div>
+  <div id="st">Carregando partes…</div>
+  <button class="btn" id="dl" disabled>Baixar WLP.html</button>
+</div>
+<script>
+(function () {
+  var TOTAL = 328175;
+  var files = [];
+  for (var i = 1; i <= 10; i++) files.push("parts/wlp-part-" + (i < 10 ? "0" + i : i) + ".txt");
+  var st = document.getElementById("st"), bar = document.getElementById("barI"), dl = document.getElementById("dl");
+  var url = "https://cdn.jsdelivr.net/gh/wandryolp-sketch/WLP@main/";
+  var parts = new Array(files.length);
+  var done = 0, blob = null;
+
+  function finish() {
+    if (done < files.length) return;
+    var text = parts.join("\n");
+    if (text.length !== TOTAL) {
+      st.innerHTML = '<span class="er">Tamanho inesperado: ' + text.length + ' bytes (esperado ' + TOTAL + '). Tente novamente.</span>';
+      return;
+    }
+    blob = new Blob([text], { type: "text/html;charset=utf-8" });
+    st.innerHTML = '<span class="ok">Verificado: ' + text.length.toLocaleString("pt-BR") + ' bytes · arquivo íntegro</span>';
+    dl.disabled = false;
+  }
+
+  files.forEach(function (f, idx) {
+    fetch(url + f).then(function (r) {
+      if (!r.ok) throw new Error(f + ": HTTP " + r.status);
+      return r.text();
+    }).then(function (t) {
+      parts[idx] = t;
+      done++;
+      bar.style.width = Math.round(done / files.length * 100) + "%";
+      st.textContent = "Parte " + done + " de " + files.length + " carregada";
+      finish();
+    }).catch(function (e) {
+      st.innerHTML = '<span class="er">Falha ao carregar ' + e.message + '</span>';
+    });
+  });
+
+  dl.addEventListener("click", function () {
+    if (!blob) return;
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "WLP.html";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  });
+})();
+</script>
+</body>
+</html>
