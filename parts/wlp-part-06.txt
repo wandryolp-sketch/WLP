@@ -1,0 +1,563 @@
+        "nenhum agora"]
+    ];
+    body.innerHTML = rows.map(function (r, i) {
+      var L = s.long.flags[i], S = s.short.flags[i];
+      return '<tr><td class="nm">' + r[0] + '<small>' + r[1] + '</small></td>' +
+        '<td class="val">' + r[2] + '</td>' +
+        '<td class="c ' + (L ? "yes" : "nope") + '">' + (L ? "✓" : "·") + '</td>' +
+        '<td class="c ' + (S ? "yes" : "nope") + '">' + (S ? "✓" : "·") + '</td></tr>';
+    }).join("");
+    var sl = el("confSumL"), ss = el("confSumS");
+    if (sl) sl.textContent = s.long.score;
+    if (ss) ss.textContent = s.short.score;
+  }
+
+  function planView() {
+    var tf = M.planTf && M.T[M.planTf] && M.T[M.planTf].snap ? M.planTf : M.sel;
+    var st = M.T[tf];
+    if (!st || !st.snap) return null;
+    return { tf: tf, snap: st.snap, plan: st.plan || null, stats: st.stats, mult: st.mult };
+  }
+
+  function renderPlan() {
+    var cardEl = el("planCard"), rowsEl = el("planRows"), footEl = el("planStats");
+    if (!cardEl || !rowsEl) return;
+    var view = planView();
+    var ptf = view ? view.tf : M.sel;
+    var tradable = !!OPERATE[ptf];
+    var snap = view ? view.snap : M.snap;
+    var stats = view ? view.stats : M.stats;
+    var plan = tradable ? (view ? view.plan : M.plan) : null;
+    var live = tradable && snap ? (snap.long.strong ? snap.long : snap.short.strong ? snap.short : null) : null;
+    if (live && !(M.T[ptf] && M.T[ptf].iq && M.T[ptf].iq.ok)) live = null;
+    var side = plan ? plan.side : live ? live.side : null;
+    var probs = probsFrom(stats);
+
+    if (!plan && !live) {
+      cardEl.classList.add("idle");
+      rowsEl.innerHTML = tradable
+        ? '<div class="plan-empty">Nenhum gatilho forte agora.<br>' +
+          'O plano com stop e 3 alvos é publicado apenas na confirmação.</div>'
+        : '<div class="plan-empty">' + ptf + ' é leitura de contexto.<br>Gatilho e plano saem somente em 1m e 5m.</div>';
+      var idleHead = el("planSide");
+      if (idleHead) {
+        idleHead.textContent = tradable ? "—" : ptf + " · CONTEXTO";
+        idleHead.className = "plan-side";
+      }
+      if (footEl) footEl.innerHTML = tradable ? renderStats(probs, stats, M.data[ptf]) : "";
+      renderPlanCtx(null);
+      return;
+    }
+
+    cardEl.classList.remove("idle");
+    var p = plan || buildPlan(live.side, snap.price, snap.atr, probs, view ? view.mult : M.riskMult);
+    var long = p.side === "long";
+    var dirPct = function (v) { return ((v - p.entry) / p.entry) * 100; };
+
+    var rows = [
+      { k: "Entrada", v: p.entry, tone: "entry", note: "fechamento do candle confirmado", prob: null },
+      { k: "Stop", v: p.stop, tone: "stop", note: (p.estrutural ? "stop pela estrutura" : (p.mult || M.riskMult).toFixed(1).replace(".", ",") + "× ATR") + " · risco US$ " + money(p.riskUSD) + " = " + (p.units || 0).toFixed(4).replace(".", ",") + " BTC", prob: probs ? probs.stop : null },
+      { k: "Alvo 1", v: p.targets[0], tone: "target", note: "1R · +US$ " + money(p.riskUSD) + " · fecha 40% e leva o stop ao zero", prob: probs ? probs.t1 : null },
+      { k: "Alvo 2", v: p.targets[1], tone: "target", note: "2R · +US$ " + money(2 * p.riskUSD) + " · fecha mais 30% e stop no alvo 1", prob: probs ? probs.t2 : null },
+      { k: "Alvo 3", v: p.targets[2], tone: "target", note: "3R · +US$ " + money(3 * p.riskUSD) + " · final", prob: probs ? probs.t3 : null }
+    ];
+
+    rowsEl.innerHTML = rows.map(function (r) {
+      var delta = dirPct(r.v);
+      var prob = r.prob == null ? null : Math.round(r.prob * 100);
+      return '<div class="plan-row ' + r.tone + '">' +
+        '<span class="pk">' + r.k + '</span>' +
+        '<span class="pv">$' + fmt(r.v) + '</span>' +
+        '<span class="pd">' + pct(delta) + '</span>' +
+        '<span class="pn">' + r.note + '</span>' +
+        (prob == null ? '<span class="pp muted">—</span>'
+          : '<span class="pp">' + prob + '%<i><b style="width:' + prob + '%"></b></i></span>') +
+        '</div>';
+    }).join("");
+
+    var head = el("planSide");
+    if (head) {
+      head.textContent = (long ? "COMPRA " : "VENDA ") + " · " + SYMBOL + " · " + ptf +
+        (OPERATE[ptf] ? " · OPERAR" : " · CONTEXTO") +
+        (live ? "" : (p.t ? " · último " + hhmm(p.t) : ""));
+      head.className = long ? "plan-side buy" : "plan-side sell";
+    }
+    if (footEl) footEl.innerHTML = tradable ? renderStats(probs, stats, M.data[ptf]) : "";
+    renderPlanCtx(side);
+  }
+
+  /* viés de 15m, 30m e 1h — contexto que confirma ou barra 1m e 5m */
+  function renderPlanCtx(side) {
+    var box = el("planCtx");
+    if (!box) return;
+    var rows = [], list = ["15m", "30m", "1h"];
+    for (var i = 0; i < list.length; i++) {
+      var st = M.T[list[i]];
+      if (!st || !st.snap) continue;
+      rows.push({ tf: list[i], dir: st.snap.ema21 >= st.snap.ema55 ? "alta" : "baixa" });
+    }
+    if (!rows.length) { box.innerHTML = ""; return; }
+    var txt = rows.map(function (r) { return "<b>" + r.tf + "</b> " + r.dir; }).join(" · ");
+    var want = side === "long" ? "alta" : side === "short" ? "baixa" : null;
+    var fav = 0;
+    if (want) for (var k = 0; k < rows.length; k++) if (rows[k].dir === want) fav++;
+    box.innerHTML = "Contexto " + txt +
+      (want ? " · <b>" + fav + " de " + rows.length + "</b> a favor da " + want : "");
+  }
+
+  function renderStats(probs, stats, candles) {
+    if (!probs) return '<span class="muted">Histórico: amostra insuficiente na janela carregada.</span>';
+    var st = stats || M.stats;
+    var c = candles && candles.length ? candles : M.c15;
+    if (!c || !c.length) return '<span class="muted">Histórico: candles ainda carregando.</span>';
+    var exp = st.n ? st.rSum / st.n : 0;
+    var days = Math.round((c[c.length - 1].t - c[0].t) / 86400000);
+    return '<b>Assertividade histórica</b> · ' + probs.n + ' gatilhos iguais em ' + days + ' dias' +
+' · acerto ' + Math.round((st.win / st.n) * 100) + '%' +
+      '<span class="stat-line">' +'<em>Alvo 1 <b>' + Math.round(probs.t1 * 100) + '%</b></em>' +
+      '<em>Alvo 2 <b>' + Math.round(probs.t2 * 100) + '%</b></em>' +
+      '<em>Alvo 3 <b>' + Math.round(probs.t3 * 100) + '%</b></em>' +
+      '<em>Stop <b>' + Math.round(probs.stop * 100) + '%</b></em>' +
+      '<em>Expectância <b>' + (exp >= 0 ? "+" : "") + exp.toFixed(2).replace(".", ",") + 'R</b></em>' +
+      '</span>';
+  }
+
+  /* ---------------- qualidade dos sinais, risco e notícias ---------------- */
+  function renderQuality() {
+    var grid = el("qualityGrid"), table = el("qualityTable"), side = el("qualitySide");
+    if (!grid) return;
+    var q = qualityStats();
+    var rate = q.n ? Math.round((q.win / q.n) * 100) : 0;
+    var exp = q.n ? q.r / q.n : 0;
+    var cards = [
+      { lbl: "Operações", v: String(q.n), s: "gatilhos encerrados", cls: "" },
+      { lbl: "Acertos", v: String(q.win), s: q.be + " no zero a zero", cls: "up" },
+      { lbl: "Erros", v: String(q.loss), s: "stop cheio ou stop móvel", cls: "down" },
+      { lbl: "Taxa de acerto", v: q.n ? rate + "%" : "—", s: "acertos sobre encerrados", cls: rate >= 50 ? "up" : "down" },
+      { lbl: "Expectância", v: q.n ? (exp >= 0 ? "+" : "") + exp.toFixed(2).replace(".", ",") + "R" : "—", s: "resultado médio por operação", cls: exp >= 0 ? "up" : "down" },
+      { lbl: "Hoje", v: (q.dayR >= 0 ? "+" : "") + q.dayR.toFixed(1).replace(".", ",") + "R", s: q.dayN + " encerradas · " + q.streak + " perdas seguidas", cls: q.dayR >= 0 ? "up" : "down" }
+    ];
+    grid.innerHTML = cards.map(function (c) {
+      return '<div class="ind ' + c.cls + '"><div class="lbl">' + c.lbl + '</div><b>' + c.v + '</b><small>' + c.s + '</small></div>';
+    }).join("");
+    if (table) {
+      var keys = Object.keys(q.tf).sort();
+      table.innerHTML = keys.length
+        ? '<table class="wf-table"><thead><tr><th>Minutagem</th><th>Ops</th><th>Acerto</th><th>Expectância</th></tr></thead><tbody>' +
+          keys.map(function (k) {
+            var b = q.tf[k];
+            return '<tr><td><b>' + k + '</b></td><td>' + b.n + '</td><td>' + Math.round((b.win / b.n) * 100) + '%</td><td><span class="' +
+              (b.r >= 0 ? "up" : "down") + '">' + (b.r >= 0 ? "+" : "") + (b.r / b.n).toFixed(2).replace(".", ",") + 'R</span></td></tr>';
+          }).join("") + '</tbody></table>'
+        : '<div class="plan-empty">Nenhum gatilho encerrado ainda: a qualidade aparece depois do primeiro resultado.</div>';
+    }
+    if (side) side.textContent = q.n ? q.n + " encerradas" : "histórico";
+  }
+
+  function renderRisk() {
+    var note = el("riskStatus"), q = qualityStats(), g = riskGate(Date.now());
+    if (note) {
+      note.className = "risk-note" + (g.ok ? "" : " block");
+      note.innerHTML = g.ok
+        ? "<b>Liberado.</b> risco de US$ " + money(CONTA.saldo * CONTA.risco / 100) + " por operação · " +
+          (prefs.maxDia - Math.max(0, -q.dayR)).toFixed(1).replace(".", ",") + "R de folga no limite diário"
+        : "<b>Gatilhos pausados.</b> " + g.why;
+    }
+    var prev = el("cfgPreview");
+    if (prev) prev.textContent = "risco de US$ " + money(prefs.saldo * prefs.risco / 100) + " por operação";
+    var s1 = el("cfgSaldo"), r1 = el("cfgRisco"), d1 = el("cfgMaxDia"), q1 = el("cfgMaxSeq"), n1 = el("cfgNews");
+    if (s1 && document.activeElement !== s1) s1.value = String(prefs.saldo);
+    if (r1 && document.activeElement !== r1) r1.value = String(prefs.risco);
+    if (d1 && document.activeElement !== d1) d1.value = String(prefs.maxDia);
+    if (q1 && document.activeElement !== q1) q1.value = String(prefs.maxSeq);
+    if (n1) n1.value = prefs.news ? "1" : "0";
+  }
+
+  function renderNews() {
+    var list = el("evList"), st = el("newsStatus"), side = el("newsSide");
+    if (!list) return;
+    var now = Date.now(), next = null;
+    EV.sort(function (a, b) { return a.t - b.t; });
+    for (var i = 0; i < EV.length; i++) if (EV[i].t + 3600000 > now) { next = EV[i]; break; }
+    list.innerHTML = EV.length
+      ? EV.slice(0, 8).map(function (e, idx) {
+          return '<div class="ev-row' + (e.imp === "alta" ? " hi" : "") + '"><span>' +
+            new Date(e.t).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) +
+            '</span><b>' + (e.title || "evento") + '</b><em>' + e.imp + '</em>' +
+            '<button class="ev-del" data-ev="' + idx + '" title="remover">×</button></div>';
+        }).join("")
+      : '<div class="plan-empty">Nenhum evento cadastrado: o filtro usa só o bloqueio por volatilidade anormal.</div>';
+    var ns = newsState(now);
+    if (st) {
+      st.className = "risk-note" + (ns.ok ? "" : " block");
+      st.innerHTML = ns.ok
+        ? (next ? "<b>Próximo evento.</b> " + (next.title || "evento") + " em " + hhmm(next.t)
+                : "<b>Sem evento na janela.</b> O filtro de volatilidade segue ativo.")
+        : "<b>Janela fechada.</b> " + ns.why;
+    }
+    if (side) side.textContent = prefs.news ? "filtro ligado" : "filtro desligado";
+  }
+
+  function renderIndicators() {
+    var s = M.snap, box = el("indGrid");
+    if (!s || !box) return;
+    var c = M.c15;
+    var dayAgo = Date.now() - 86400000, back = null;
+    for (var bi = c.length - 1; bi >= 0; bi--) { if (c[bi].t <= dayAgo) { back = c[bi]; break; } }
+    var var24 = back ? ((s.price - back.c) / back.c) * 100 : 0;
+    var cards = [
+      { lbl: "Preço", v: "$" + fmt(s.price), s: "fechamento " + M.sel + " · " + hhmm(s.time), cls: s.price >= s.open ? "up" : "down" },
+      { lbl: "EMA 21 / 55", v: fmt(s.ema21), s: "EMA55 " + fmt(s.ema55), cls: s.ema21 >= s.ema55 ? "up" : "down" },
+      { lbl: "RSI 14", v: s.rsi.toFixed(1), s: s.rsi > 60 ? "sobrecompra relativa" : s.rsi < 40 ? "sobrevenda relativa" : "zona neutra", cls: s.rsi >= 50 ? "up" : "down" },
+      { lbl: "ADX 14", v: s.adx.toFixed(1), s: s.range ? "lateral: sinais barrados" : s.adx >= 25 ? "tendência forte" : s.adx >= 20 ? "tendência ativa" : "sem tendência", cls: s.range ? "down" : s.adx >= 20 ? "up" : "down" },
+      { lbl: "MACD", v: (s.macdHist >= 0 ? "+" : "") + s.macdHist.toFixed(1), s: "histograma 12/26/9", cls: s.macdHist >= 0 ? "up" : "down" },
+      { lbl: "ATR 14", v: fmt(s.atr), s: "stop em " + M.riskMult.toFixed(1).replace(".", ",") + "× = " + fmt(s.atr * M.riskMult), cls: "" },
+      { lbl: "Volume", v: s.volX.toFixed(2) + "×", s: "média de 20 candles", cls: s.volX > 1 ? "up" : "down" },
+      { lbl: "Variação 24h", v: (var24 >= 0 ? "+" : "") + var24.toFixed(2) + "%", s: "fechamento de 24h atrás", cls: var24 >= 0 ? "up" : "down" }
+    ];
+    box.innerHTML = cards.map(function (k) {
+      return '<div class="ind ' + k.cls + '"><div class="lbl">' + k.lbl + '</div><b>' + k.v + '</b><small>' + k.s + '</small></div>';
+    }).join("");
+  }
+
+  /* ---------------- análise multicamadas: 5M contexto → 1M entrada → IA confirmação ---------------- */
+  function renderLayers() {
+    var box = el("layerBody");
+    if (!box) return;
+    var cardEl = el("layerCard");
+    var head = el("layerSide");
+    var foot = el("layerFoot");
+    var s5 = M.T["5m"] && M.T["5m"].snap;
+    var s1 = M.T["1m"] && M.T["1m"].snap;
+    var c5 = M.T["5m"] && M.T["5m"].series;
+    if (!s5 || !s1) {
+      box.innerHTML = '<div class="layer"><span class="tag">5M</span><div><h4>Contexto</h4><p>Carregando candles de 1m e 5m…</p></div></div>';
+      return;
+    }
+    var of = ofSnapshot();
+
+    /* camada 1 — contexto de 5m */
+    var bias5 = s5.ema21 >= s5.ema55 ? "alta" : "baixa";
+    var side5 = s5.long.score >= s5.short.score ? "long" : "short";
+    var lateral5 = !!s5.range;
+    var str5 = s5.price > s5.prevHigh ? "rompeu a máxima de 20 candles"
+      : s5.price < s5.prevLow ? "rompeu a mínima de 20 candles" : "dentro da faixa de 20 candles";
+    var dir5 = s5.ema21 >= s5.ema55 ? "comprador" : "vendedor";
+    var ctxTxt = "Tendência de " + bias5 + " (EMA 21 " + (bias5 === "alta" ? "acima" : "abaixo") + " da 55), direção " + dir5 +
+      ", estrutura: " + str5 + ". ADX " + s5.adx.toFixed(0) + " · força " + (s5.regime ? s5.regime.trend : 0) + "/100." +
+      (lateral5 ? " Faixa estreita: mercado lateral, sinais bloqueados." : "");
+
+    /* camada 2 — entrada de 1m com order flow */
+    var side1 = s1.long.score >= s1.short.score ? "long" : "short";
+    var up1 = s1.price >= s1.open;
+    var checks = [];
+    checks.push({ ok: side1 === "long" ? s1.ema21 >= s1.ema55 : s1.ema21 <= s1.ema55, t: "tendência de 1m alinhada (EMA 21 × 55)" });
+    checks.push({ ok: side1 === "long" ? up1 : !up1, t: "candle fechado a favor (" + (up1 ? "alta" : "baixa") + ")" });
+    checks.push({ ok: s1.volX > (TF_CFG["1m"].vol || 1.4) * 0.7, t: "volume relativo " + s1.volX.toFixed(2) + "× a média" });
+    if (of.on && of.n > 100) {
+      checks.push({ ok: side1 === "long" ? of.delta > 0 : of.delta < 0, t: "delta " + btc(of.delta) });
+      checks.push({ ok: side1 === "long" ? of.cvd > 0 : of.cvd < 0, t: "CVD " + btc(of.cvd) });
+      if (of.imb != null) checks.push({ ok: side1 === "long" ? of.imb >= 0.45 : of.imb <= 0.55, t: "imbalance do livro " + Math.round(of.imb * 100) + "% na compra" });
+      if (of.absorb && (of.absorb.bull || of.absorb.bear)) {
+        checks.push({ ok: side1 === "long" ? !of.absorb.bear : !of.absorb.bull, t: of.absorb.txt });
+      }
+    } else {
+      checks.push({ ok: false, t: "fluxo ainda carregando (aggTrade + depth)" });
+    }
+    var okCount = checks.filter(function (c) { return c.ok; }).length;
+
+    /* camada 3 — confirmação estatística */
+    var probs = probsFrom(M.T["1m"].stats);
+    var pads = (M.series && M.c15 && M.c15.length > 40) ? padroesEm(M.c15, M.series, M.c15.length - 1) : [];
+    var pcf = patConf(M.series, pads, side1 === "long");
+    var base = probs ? probs.t1 : null;
+    var adj = pcf.pos ? 0.06 : pcf.neg ? -0.06 : 0;
+    var prob = base == null ? null : Math.max(0.05, Math.min(0.95, base + adj));
+    var wf = wfOf("1m");
+    var wfOk = wf.filter(function (f) { return f.exp > 0; }).length;
+    var aiTxt = probs
+      ? "Alvo 1 atingido em " + Math.round(probs.t1 * 100) + "% de " + probs.n + " gatilhos iguais" +
+        (prob == null ? "" : " · probabilidade calibrada " + Math.round(prob * 100) + "%") +
+        (pcf.pos ? " · padrões ativos pesam a favor" : pcf.neg ? " · padrões ativos pesam contra" : " · nenhum padrão com efeito validado")
+      : "Amostra histórica insuficiente nesta janela: confirmação tratada como neutra.";
+    aiTxt += wf.length ? " · walk-forward " + wfOk + " de " + wf.length + " blocos positivos" : "";
+
+    /* resultado condicionado */
+    var label = "Sem sinal", cls = "blocked", why = "";
+    if (lateral5) { why = "5M em consolidação: nenhum sinal é publicado."; }
+    else if (side1 !== side5) { why = "5M e 1M apontam para lados opostos."; }
+    else if (of.on && of.n > 300 && (side1 === "long" ? of.delta <= 0 : of.delta >= 0)) { why = "fluxo contra a entrada de 1M: delta " + btc(of.delta) + "."; }
+    else if (of.on && of.n > 300 && wf.length && wfOk === 0) { why = "walk-forward sem bloco positivo: regra instável fora da amostra."; }
+    else { cls = side1; label = (side1 === "long" ? "COMPRA" : "VENDA") + (s1[side1].strong ? " confirmada" : " condicionada"); why = ""; }
+
+    var html =
+      '<div class="layer"><span class="tag">5M</span><div><h4>Contexto</h4><p>' + ctxTxt + '</p></div></div>' +
+      '<div class="layer"><span class="tag">1M</span><div><h4>Entrada</h4><p>' +
+        (s1[side1].strong ? "Gatilho forte na minutagem de entrada." : "Setup de 1M em formação · chance histórica " + chTxt(tfChance("1m")) + ".") +
+        (of.on ? "" : " Order flow ainda conectando.") + '</p><ul>' +
+        checks.map(function (c) { return '<li><span class="' + (c.ok ? "ok" : "no") + '">' + (c.ok ? "✓" : "·") + '</span> ' + c.t + '</li>'; }).join("") +
+        '</ul></div></div>' +
+      '<div class="layer"><span class="tag">IA</span><div><h4>Confirmação</h4><p>' + aiTxt + '</p></div></div>' +
+      '<div class="layer res ' + cls + '"><span class="tag">Sinal</span><div><h4>' + label + '</h4><p>' +
+        (why || (side1 === "long" ? "5M, 1M e fluxo alinhados na compra — operar só na confirmação deste candle."
+          : "5M, 1M e fluxo alinhados na venda — operar só na confirmação deste candle.")) + '</p></div></div>';
+
+    box.innerHTML = html;
+    if (cardEl) cardEl.classList.remove("idle");
+    if (head) {
+      head.textContent = label.toUpperCase() + " · 5M " + bias5 + " · 1M " + (side1 === "long" ? "compra" : "venda");
+      head.className = "plan-side " + (cls === "long" ? "buy" : cls === "sell" ? "sell" : "");
+    }
+    if (foot) {
+      foot.innerHTML = '<span class="stat-line">' +
+        '<em>1M checagens <b>' + okCount + "/" + checks.length + '</b></em>' +
+        '<em>Chance 1M <b>' + chTxt(tfChance("1m")) + '</b></em>' +
+        '<em>Probabilidade <b>' + (prob == null ? "—" : Math.round(prob * 100) + "%") + '</b></em>' +
+        '<em>Walk-forward <b>' + (wf.length ? wfOk + "/" + wf.length : "—") + '</b></em>' +
+        '</span>';
+    }
+  }
+
+  var REGISTRO = [
+ {n:'Engolfo de alta / baixa', c:'Reversão', s:'detecção', re:/^Engolfo/, nota:'Padrão de candle ou preço detectado no último candle fechado'},
+ {n:'Pin Bar de alta (martelo)', c:'Reversão', s:'detecção', re:/^Pin Bar de alta/, nota:'Padrão de candle ou preço detectado no último candle fechado'},
+ {n:'Pin Bar de baixa (estrela cadente)', c:'Reversão', s:'detecção', re:/^Pin Bar de baixa/, nota:'Padrão de candle ou preço detectado no último candle fechado'},
+ {n:'Inside bar breakout de alta', c:'Rompimento', s:'detecção', re:/^Inside bar breakout de alta/, nota:'Candle interno rompeu a máxima da barra-mãe'},
+ {n:'Inside bar breakout de baixa', c:'Rompimento', s:'detecção', re:/^Inside bar breakout de baixa/, nota:'Candle interno rompeu a mínima da barra-mãe'},
+ {n:'Rompimento de topo (20 candles)', c:'Rompimento', s:'detecção', re:/^Rompimento de topo/, nota:'Padrão de candle ou preço detectado no último candle fechado'},
+ {n:'Rompimento de fundo (20 candles)', c:'Rompimento', s:'detecção', re:/^Rompimento de fundo/, nota:'Padrão de candle ou preço detectado no último candle fechado'},
+ {n:'Double Top', c:'Reversão', s:'detecção', re:/^Double Top/, nota:'Padrão de candle ou preço detectado no último candle fechado'},
+ {n:'Double Bottom', c:'Reversão', s:'detecção', re:/^Double Bottom/, nota:'Padrão de candle ou preço detectado no último candle fechado'},
+ {n:'1-2-3 Reversal', c:'Reversão', s:'detecção', re:/^1-2-3 Reversal/, nota:'Padrão de candle ou preço detectado no último candle fechado'},
+ {n:'Bandeira de alta', c:'Continuação', s:'detecção', re:/^Bandeira de alta/, nota:'Padrão de candle ou preço detectado no último candle fechado'},
+ {n:'Bandeira de baixa', c:'Continuação', s:'detecção', re:/^Bandeira de baixa/, nota:'Padrão de candle ou preço detectado no último candle fechado'},
+ {n:'Rompimento de consolidação', c:'Continuação', s:'detecção', re:/^Rompimento de consolidação/, nota:'Padrão de candle ou preço detectado no último candle fechado'},
+ {n:'Rompimento com volume de alta / baixa', c:'Rompimento', s:'detecção', re:/^Rompimento com volume/, nota:'Padrão de candle ou preço detectado no último candle fechado'},
+ {n:'VWAP rejeitada (compra / venda)', c:'Scalping', s:'detecção', re:/^VWAP rejeitada/, nota:'Padrão de candle ou preço detectado no último candle fechado'},
+ {n:'Spring (Wyckoff)', c:'Reversão', s:'detecção', re:/^Spring/, nota:'Padrão de candle ou preço detectado no último candle fechado'},
+ {n:'Upthrust (Wyckoff)', c:'Reversão', s:'detecção', re:/^Upthrust/, nota:'Padrão de candle ou preço detectado no último candle fechado'},
+ {n:'Opening Range Breakout de alta / baixa', c:'Rompimento', s:'detecção', re:/^Opening Range Breakout/, nota:'Padrão de candle ou preço detectado no último candle fechado'},
+ {n:'Rompimento falso de alta / baixa', c:'Rompimento', s:'nova', re:/^Rompimento falso/, nota:'Furou a máxima ou mínima de 20 candles e fechou de volta: veta o lado do rompimento'},
+ {n:'Exaustão de alta / baixa', c:'Reversão', s:'nova', re:/^Exaustão/, nota:'Clímax de volume no extremo com fechamento fraco: perda de força'},
+ {n:'Divergência de volume de alta / baixa', c:'Volume', s:'nova', re:/^Divergência de volume/, nota:'Preço faz novo extremo com volume menor: reversão possível'},
+
+ {n:'BOS + retorno', c:'Estrutura', s:'nova', re:/^BOS \+ retorno/, nota:'Rompe topo ou fundo e volta a testar o nível'},
+ {n:'Stop pela estrutura', c:'Plano', s:'plano', nota:'Stop no último fundo ou topo, com 0,2 ATR de folga'},
+ {n:'Alvos em 1R, 2R e 3R', c:'Plano', s:'plano', nota:'Alvo a 1, 2 e 3 vezes o risco, em US$ e em preço'},
+
+ {n:'Fibonacci (retração + OTE)', c:'Fibonacci', s:'detecção', re:/^(Fibonacci|Golden)/, nota:'Uma leitura só: retração 50–82%, golden pocket / OTE (61,8–78,6%) com confluência de EMA ou zona'},
+ {n:'Trendline Trading', c:'Tendência', s:'detecção', re:/Linha de tendência|Rompimento de LT/},
+ {n:'Trend Pullback', c:'Tendência', s:'detecção', re:/Pullback de tendência/},
+ {n:'EMA 8 + EMA 17', c:'Tendência', s:'detecção', re:/EMA 8 × 17/},
+ {n:'EMA Crossover', c:'Tendência', s:'nova', re:/EMA 21 × 55|EMA 8 × 17/, nota:'Inclui o cruzamento EMA 21 × 55'},
+ {n:'Price Action', c:'Reversão', s:'nova', re:/engolfo/},
+ {n:'Support and Resistance', c:'Nível', s:'detecção', re:/testada/},
+ {n:'Breakout + Retest', c:'Rompimento', s:'detecção', re:/Rompimento \+ reteste/},
+ {n:'Supply and Demand', c:'Zona', s:'detecção', re:/Order Block/, nota:'Zonas de oferta e demanda (Order Block)'},
+ {n:'Momentum Trading', c:'Tendência', s:'nova', re:/^Momentum/},
+ {n:'Mean Reversion', c:'Reversão', s:'detecção', re:/Bollinger/},
+ {n:'Reversal Trading', c:'Reversão', s:'nova', re:/martelo|Divergência/},
+ {n:'Continuation Trading', c:'Tendência', s:'detecção', re:/Pullback de tendência|Rompimento \+ reteste/},
+ {n:'Liquidity Sweep', c:'Liquidez', s:'detecção', re:/^Sweep/},
+ {n:'Smart Money Concepts (SMC)', c:'Agregada', s:'agregada', re:/^(BOS|CHOCH|MSS|Sweep|Order Block|FVG)/, nota:'Soma BOS, CHOCH, MSS, sweep, order block e FVG'},
+ {n:'Fair Value Gap (FVG)', c:'Zona', s:'detecção', re:/^FVG/},
+ {n:'Break of Structure (BOS)', c:'Estrutura', s:'detecção', re:/^BOS/, nota:'Inclui BOS + retorno ao nível rompido'},
+ {n:'Change of Character / MSS', c:'Estrutura', s:'detecção', re:/^(CHOCH|MSS)/, nota:'Mudança de caráter com ou sem deslocamento'},
+ {n:'Channel Trading', c:'Tendência', s:'detecção', re:/Canal/},
+ {n:'Wedge Pattern', c:'Padrão', s:'detecção', re:/Cunha/},
+ {n:'Divergence', c:'Reversão', s:'detecção', re:/Divergência de (alta|baixa)/},
+ {n:'VWAP', c:'Tendência', s:'detecção', re:/VWAP/},
+ {n:'Multi-Timeframe Analysis', c:'Filtro', s:'filtro', nota:'Filtro de tendência em 15m, 1h e 4h'},
+ {n:'Confluence Trading', c:'Agregada', s:'detecção', re:/confluência/},
+ {n:'Risk/Reward Ratio', c:'Plano', s:'plano', nota:'Alvo a 1,2× ou mais do risco'},
+ {n:'RSI', c:'Indicador', s:'indicador', nota:'Usado nas divergências e no filtro de sobrecompra e sobrevenda'},
+ {n:'MACD', c:'Indicador', s:'indicador', nota:'Usado nas divergências'},
+
+ {n:'Delta Volume', c:'Order Flow', s:'fluxo', re:/^Delta/, nota:'Diferença entre compra e venda agressiva nos negócios individuais'},
+ {n:'CVD', c:'Order Flow', s:'fluxo', re:/^CVD/, nota:'Delta acumulado: força dos compradores contra os vendedores'},
+ {n:'Footprint', c:'Order Flow', s:'fluxo', re:/^Footprint/, nota:'Volume negociado em cada nível de preço'},
+ {n:'Absorção', c:'Order Flow', s:'fluxo', re:/^Absorção/, nota:'Ordem grande absorve a pressão sem o preço andar'},
+ {n:'Bid/Ask Imbalance', c:'Order Flow', s:'fluxo', re:/Imbalance/, nota:'Desequilíbrio entre ofertas de compra e venda no livro'},
+ {n:'Liquidity Wall', c:'Order Flow', s:'fluxo', re:/Liquidity Wall/, nota:'Concentração anormal de ordens em um nível'},
+ {n:'Spread', c:'Order Flow', s:'fluxo', re:/^Spread/, nota:'Custo de entrada em tempo real'},
+ {n:'Mercado lateral', c:'Filtro', s:'filtro', nota:'ADX baixo e faixa estreita: sinal barrado'},
+ {n:'Rompimento falso (filtro)', c:'Filtro', s:'filtro', nota:'Veta o lado do rompimento que falhou'},
+ {n:'Exaustão (filtro)', c:'Filtro', s:'filtro', nota:'Clímax de volume e delta contra o candle vetam a entrada'},
+ {n:'Walk-Forward', c:'Validação', s:'validação', nota:'Mesma regra testada em três blocos contínuos da série'}
+];
+var CORES_STATUS = {'detecção':'#38bdf8','nova':'#f5c542','fluxo':'#4fe0ff','alvo':'#a78bfa','filtro':'#94a3b8','plano':'#94a3b8','indicador':'#94a3b8','agregada':'#34d399','validação':'#e8b04a'};
+
+function renderEstrategias() {
+  var grid = el('estGrid'); if (!grid) return;
+  var ativos = [];
+  for (var t = 0; t < TFS.length; t++) {
+    var st = M.T[TFS[t]];
+    if (!st || !st.snap) continue;
+    [st.snap.long, st.snap.short].forEach(function (sd) {
+      if (sd && sd.setups) sd.setups.forEach(function (x) { ativos.push({ n: x.n, d: x.d, tf: TFS[t] }); });
+    });
+  }
+  if (M.c15 && M.c15.length > 40 && M.series) {
+    padroesEm(M.c15, M.series, M.c15.length - 1).forEach(function (o) { ativos.push({ n: o.n, d: o.d, tf: M.sel }); });
+  }
+  var of = ofSnapshot();
+  if (of.on && of.n > 100) {
+    ativos.push({ n: 'Delta Volume', d: 'delta ' + btc(of.delta) + ' com ' + of.n + ' negócios agressivos', tf: 'tempo real' });
+    ativos.push({ n: 'CVD', d: 'CVD desde a abertura ' + btc(of.cvd), tf: 'tempo real' });
+    if (of.poc) ativos.push({ n: 'Footprint', d: 'POC em ' + fmt(of.poc.p) + ' com ' + of.poc.v.toFixed(2).replace(".", ",") + ' BTC', tf: '1m' });
+    if (of.absorb && (of.absorb.bull || of.absorb.bear)) ativos.push({ n: 'Absorção', d: of.absorb.txt, tf: '1m' });
+    if (of.imb != null) ativos.push({ n: 'Bid/Ask Imbalance', d: Math.round(of.imb * 100) + '% do volume no lado da compra', tf: 'tempo real' });
+    if (of.wall) ativos.push({ n: 'Liquidity Wall', d: of.wall.q.toFixed(2).replace(".", ",") + ' BTC em ' + fmt(of.wall.p) + ' (' + of.wall.ratio.toFixed(1).replace(".", ",") + '× a média do lado)', tf: 'tempo real' });
+    if (of.spread) ativos.push({ n: 'Spread', d: '$' + of.spread.toFixed(2).replace(".", ",") + ' de custo de entrada', tf: 'tempo real' });
+  }
+  var html = '';
+  REGISTRO.forEach(function (r) {
+    var hit = null;
+    if (r.re) for (var q = 0; q < ativos.length; q++) if (r.re.test(ativos[q].n)) { hit = ativos[q]; break; }
+    var cor = CORES_STATUS[r.s] || '#94a3b8';
+    html += '<div class="pat ' + (hit ? 'up' : 'neutral') + '"><div class="bias">' + (hit ? 'ativa agora · ' + hit.tf : '—') + '</div>' +
+      '<h4>' + r.n + '</h4>' +
+      '<div class="meta"><span style="color:' + cor + '">' + r.s + '</span> · ' + r.c + '</div>' +
+      '<div class="lede">' + (hit ? hit.d : (r.nota || (r.re ? 'Sem gatilho neste candle.' : 'Sem detecção automática ainda.'))) + '</div></div>';
+  });
+  grid.innerHTML = html;
+}
+function renderPatterns() {
+    var box = el("patterns"), c = M.c15;
+    if (!box || c.length < 40) return;
+    var n = c.length - 1;
+    var k = c[n];
+    var found = [];
+    var sn = M.snap;
+    if (sn) {
+      [["long", "up"], ["short", "down"]].forEach(function (sd) {
+        var sd0 = sn[sd[0]];
+        sd0.setups.forEach(function (x) { found.push([x.n, sd[1], x.g + " · " + x.d]); });
+        if (sd0.fib) {
+          var f = sd0.fib;
+          found.push(["Fibonacci · níveis", sd[1], "61,8% " + fmt(f.r618) + " · 78,6% " + fmt(f.r786) +
+            "<br>ext. 1,272 " + fmt(f.e1272) + " · 1,618 " + fmt(f.e1618) + "<br>projeção tendência 1,272 " + fmt(f.tb1272)]);
+        }
+      });
+      if (sn.long.setups.length + sn.short.setups.length && (!sn.long.room || !sn.short.room)) {
+        found.push(["Risco/retorno", "neutral", "há obstáculo a menos de 1,4× ATR de um dos lados: gatilho barrado nele"]);
+      }
+      if (sn.range) found.push(["Mercado lateral", "neutral", "ADX " + sn.adx.toFixed(0) + " e faixa de 20 candles estreita: sinais barrados"]);
+    }
+
+    found = found.concat(padroesEm(c, M.series, n).map(function (o) { return [o.n, o.b, o.d]; }));
+    if (!found.length) found.push(["Sem padrão claro", "neutral", "candle neutro, dentro da faixa anterior"]);
+
+    var pwS = M.series && M.series.pw ? M.series.pw : {};
+    found = found.map(function (f) {
+      var side = f[1] === 'up' ? 'long' : f[1] === 'down' ? 'short' : null, st = side ? pwS[f[0] + '|' + side] : null;
+      if (st) f[2] = f[2] + '<br>histórico: treino ' + Math.round(st.rate * 100) + '% em ' + st.n + ' · validação ' + Math.round(st.rateV * 100) + '% em ' + st.nv + (st.ok ? (st.lift > 0 ? ' · pesa a favor' : ' · pesa contra') : ' · ainda sem efeito validado');
+      return f;
+    });
+    box.innerHTML = found.slice(0, 20).map(function (f) {
+      return '<div class="pat ' + f[1] + '"><div class="bias">' +
+        (f[1] === "up" ? "viés de alta" : f[1] === "down" ? "viés de baixa" : "neutro") + '</div>' +
+        '<h4>' + f[0] + '</h4><div class="meta">' + f[2] + '<br>' + hhmm(k.t) + ' · $' + fmt(k.c) + '</div>' +
+        '<div class="bar"><i style="width:' + (f[1] === "neutral" ? 45 : 78) + '%"></i></div></div>';
+    }).join("");
+  }
+  /* ================= ORDER FLOW · aggTrade + depth20 em tempo real ================= */
+  var OF = {
+    ws: null, idx: 0, ready: false, n: 0, buy: 0, sell: 0, delta: 0, cvd: 0,
+    price: 0, imb: null, spread: 0, wall: null, fp: {}, step: 10, minute: 0,
+    book: { b: [], a: [] }, tpsN: 0, tps: 0, tpsT: 0, rendered: 0
+  };
+  var OF_URLS = ["wss://stream.binance.com:9443/stream?streams=", "wss://data-stream.binance.vision/stream?streams="];
+  var OF_STREAMS = "btcusdt@aggTrade/btcusdt@depth20@100ms";function ofStepFor(p) { return p >= 10000 ? 10 : p >= 1000 ? 1 : p >= 10 ? 0.1 : 0.01; }
+
+  function ofTrade(d) {
+    var p = +d.p, q = +d.q;
+    if (!(p > 0) || !(q > 0)) return;
+    var sell = d.m === true;              /* m = true: quem agrediu foi o vendedor */
+    OF.price = p;
+    OF.n++;
+    OF.step = ofStepFor(p);
+    var m = Math.floor((+d.T || Date.now()) / 60000);
+    if (m !== OF.minute) { OF.minute = m; OF.fp = {}; }
+    if (sell) { OF.sell += q; OF.delta -= q; OF.cvd -= q; }
+    else { OF.buy += q; OF.delta += q; OF.cvd += q; }
+    var b = Math.round(p / OF.step) * OF.step, key = b.toFixed(2);
+    var cell = OF.fp[key];
+    if (!cell) cell = OF.fp[key] = { p: b, b: 0, s: 0 };
+    if (sell) cell.s += q; else cell.b += q;
+    OF.tpsN++;
+  }
+
+  function ofWallOf(levels) {
+    var sum = 0, best = null, i;
+    for (i = 0; i < levels.length; i++) sum += levels[i].q;
+    var avg = sum / Math.max(1, levels.length);
+    for (i = 0; i < levels.length; i++) {
+      var r = levels[i].q / (avg || 1);
+      if (!best || r > best.ratio) {
+        best = { p: levels[i].p, q: levels[i].q, ratio: r, side: levels === OF.book.b ? "bid" : "ask" };
+      }
+    }
+    return best && best.ratio >= 3 ? best : null;
+  }
+
+  function ofDepth(d) {
+    var b = [], a = [], i;
+    for (i = 0; i < (d.bids || []).length; i++) b.push({ p: +d.bids[i][0], q: +d.bids[i][1] });
+    for (i = 0; i < (d.asks || []).length; i++) a.push({ p: +d.asks[i][0], q: +d.asks[i][1] });
+    if (!b.length || !a.length) return;
+    OF.book.b = b; OF.book.a = a;
+    OF.spread = a[0].p - b[0].p;
+    var sb = 0, sa = 0;
+    for (i = 0; i < Math.min(10, b.length); i++) sb += b[i].q;
+    for (i = 0; i < Math.min(10, a.length); i++) sa += a[i].q;
+    OF.imb = sb + sa > 0 ? sb / (sb + sa) : null;
+    var wb = ofWallOf(b), wa = ofWallOf(a);
+    OF.wall = !wb ? wa : !wa ? wb : (wb.ratio >= wa.ratio ? wb : wa);
+  }
+
+  function ofSnapshot() {
+    var keys = Object.keys(OF.fp), tot = 0, poc = null, i;
+    for (i = 0; i < keys.length; i++) {
+      var c = OF.fp[keys[i]], v = c.b + c.s;
+      tot += v;
+      if (!poc || v > poc.v) poc = { p: c.p, v: v, b: c.b, s: c.s };
+    }
+    var absorb = { bull: false, bear: false, txt: "sem absorção relevante agora" };
+    if (poc && tot > 0 && OF.n > 400) {
+      var share = poc.v / tot;
+      if (share >= 0.26) {
+        var bear = poc.b > poc.s * 1.25;
+        absorb = {
+          bull: !bear, bear: bear, level: poc.p, vol: poc.v, share: share,
+          txt: (bear ? "compra absorvida" : "venda absorvida") + " em " + fmt(poc.p) +
+            " · " + Math.round(share * 100) + "% do volume do minuto"
+        };
+      }
+    }
+    return {
+      on: OF.ready, n: OF.n, delta: OF.delta, cvd: OF.cvd, buy: OF.buy, sell: OF.sell,
+      imb: OF.imb, imbBias: OF.imb == null ? 0 : OF.imb - 0.5,
+      spread: OF.spread, wall: OF.wall,
+      poc: poc ? { p: poc.p, v: poc.v } : null, absorb: absorb
+    };
+  }
+
+  /* os cinco recursos indispensáveis, lidos no candle fechado da minutagem selecionada */
+  function ofExhaustion() {
+    var c = M.c15, s = M.series;
+    if (!c || c.length < 25 || !s) return null;
+    var n = c.length - 1, k = c[n], avg = s.av[n];
+    if (!(avg > 0)) return null;
+    var rng = k.h - k.l;
+    if (rng <= 0) return null;
+    var body = Math.abs(k.c - k.o), climax = k.v >= 2.4 * avg;
+    var hi = -Infinity, lo = Infinity, i;
+    for (i = n - 20; i < n; i++) { if (c[i].h > hi) hi = c[i].h; if (c[i].l < lo) lo = c[i].l; }
+    if (climax && body < rng * 0.5) {
+      if (k.h >= hi && (k.c - k.l) < rng * 0.55) return { v: "de alta", bear: true, bull: false, s: "clímax de volume no topo com fechamento fraco" };
+      if (k.l <= lo && (k.h - k.c) < rng * 0.55) return { v: "de baixa", bear: false, bull: true, s: "clímax de volume no fundo com fechamento forte" };
+    }
+    if (OF.ready && OF.n > 500) {
+      var upBias = k.c > k.o;
+      if (upBias && OF.cvd < 0) return { v: "delta contra", bear: true, bull: false, s: "candle de alta com CVD negativo: compra não sustenta" };
