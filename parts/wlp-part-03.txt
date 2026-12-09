@@ -706,4 +706,4 @@ function patConf(s, pads, long) {
   var pos = false, neg = false, pw = s && s.pw ? s.pw : null;
   if (!pw) return { pos: false, neg: false };
   for (var q = 0; q < pads.length; q++) {
-    var pd = pads[q]
+    var pd = pads[q];
