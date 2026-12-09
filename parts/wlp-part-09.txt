@@ -1,0 +1,444 @@
+          return '<tr><td><b>' + esc(r.nome) + '</b></td><td>' + (r.lado === "long" ? "compra" : "venda") + '</td><td>' + r.n + '</td><td>' + rStr(r.eT) + '</td><td style="color:' + zcolor(r.eV) + '">' + rStr(r.eV) + '</td><td>' + r.est + "</td></tr>";
+        }).join("") + "</tbody></table>";
+    })();
+    /* 5) otimização automática de parâmetros: grade de stops × treino/validação */
+    (function () {
+      var to = s.n - 1, from = Math.max(90, to - 1000), mid = from + Math.floor((to - from) * 0.6);
+      var grid = [1.4, 1.6, 1.8, 2.0, 2.2], rows = [];
+      grid.forEach(function (mult) {
+        var tr = backtest(s, mult, TF_CFG[M.sel], from, mid), va = backtest(s, mult, TF_CFG[M.sel], mid, to);
+        rows.push({ mult: mult, eT: tr.n ? tr.rSum / tr.n : null, eV: va.n ? va.rSum / va.n : null, n: tr.n + va.n, chosen: st.mult === mult });
+      });
+      el("apGrid").innerHTML = '<table class="wf-table dy-table"><thead><tr><th>Stop × ATR</th><th>Expectância treino</th><th>Expectância validação</th><th>Gatilhos</th><th>Escolha</th></tr></thead><tbody>' +
+        rows.map(function (r) {
+          return '<tr><td><b>' + String(r.mult).replace(".", ",") + '×</b></td><td>' + (r.eT == null ? "—" : rStr(r.eT)) + '</td><td style="color:' + zcolor(r.eV || 0) + '">' + (r.eV == null ? "—" : rStr(r.eV)) + '</td><td>' + r.n + '</td><td>' + (r.chosen ? '<span style="color:#ffd98a"><b>em uso</b></span>' : "") + "</td></tr>";
+        }).join("") + '</tbody></table><div class="plan-empty">O múltiplo em uso é o que fica positivo no treino e na validação; se nenhum passa, o motor volta para 1,8× ATR em vez de escolher o número que só venceu no passado.</div>';
+    })();
+    /* 6) autocorreção: o que o sistema já ajustou sozinho */
+    (function () {
+      var acts = [];
+      var ps = s.ps || {};
+      var reprov = Object.keys(ps).filter(function (k) { return ps[k].status === "reprovado"; }).length;
+      if (reprov) acts.push(["Exclusão de setups", reprov + " setups com expectância negativa no treino e na validação deixaram de contar na 9ª checagem."]);
+      var degr = Object.keys(ps).filter(function (k) { var q = ps[k]; return q.N >= PS_MIN && q.eT > 0 && q.eV < 0; }).length;
+      if (degr) acts.push(["Peso reduzido", degr + " setups degradados tiveram a chance calibrada puxada para a taxa-base do regime."]);
+      if (st.calib) acts.push(["Stop recalibrado", "multiplicador de ATR em uso: " + String(st.mult).replace(".", ",") + "×" + (st.calib.fallback ? " (fallback: nenhum passou na validação)" : "") + "."]);
+      var minP = iaMinP(L);
+      if (minP > IA.minP) acts.push(["Portão mais rígido", "fase ruim recente: chance mínima subiu de " + pctI(IA.minP) + "% para " + pctI(minP) + "%."]);
+      acts.push(["Filtro de fluxo", IA.blk.fake + " barragens de falso rompimento e " + IA.blk.regime + " de regime na sessão."]);
+      var gateCnt = M.feed.filter(function (x) { return !x.test; }).length;
+      acts.push(["Memória ativa", gateCnt + " gatilhos no diário; cada resultado fechado pesa como " + IA.live + " amostras históricas na chance dos próximos."]);
+      el("apAuto").innerHTML = '<table class="wf-table dy-table"><thead><tr><th>Correção</th><th>O que o WLP fez</th></tr></thead><tbody>' +
+        acts.map(function (a) { return '<tr><td><b>' + a[0] + '</b></td><td>' + a[1] + "</td></tr>"; }).join("") + "</tbody></table>";
+    })();
+    /* 7) aprendizado por regime */
+    (function () {
+      var rows = [], liveRegs = L.regs || {};
+      Object.keys(IA_REG).forEach(function (cod) {
+        var h = s.psReg && s.psReg[cod + "|long"], sh = s.psReg && s.psReg[cod + "|short"], lv = liveRegs[cod];
+        if (!h && !sh && !lv) return;
+        var hn = (h ? h.n : 0) + (sh ? sh.n : 0), hw = (h ? h.w : 0) + (sh ? sh.w : 0);
+        rows.push('<tr><td><b>' + IA_REG[cod] + '</b></td><td>' + (hn ? pctI(hw / hn) + "% <small>n=" + hn + "</small>" : "—") + '</td><td>' +
+          (lv ? lv.n + " · " + pctI(lv.w / lv.n) + "% · " + rStr(lv.r / lv.n) : "—") + "</td></tr>");
+      });
+      el("apRegime").innerHTML = '<table class="wf-table dy-table"><thead><tr><th>Regime</th><th>Acerto histórico (alvo 1)</th><th>Seus sinais fechados</th></tr></thead><tbody>' + rows.join("") + "</tbody></table>";
+    })();
+  }
+
+  /* ================= ÁREA 13 · VALIDAÇÃO ================= */
+  var VER_LS = "wlp.vers.v1";
+  function loadVers() { try { var a = JSON.parse(localStorage.getItem(VER_LS) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+  function saveVers(a) { try { localStorage.setItem(VER_LS, JSON.stringify(a)); } catch (e) {} }
+  function renderValidacao() {
+    if (!el("mcStats")) return;
+    var st = selSt(), s = st && st.series;
+    var empty = function (id, msg) { var n = el(id); if (n) n.innerHTML = '<div class="plan-empty">' + msg + "</div>"; };
+    if (!s || s.n < 400) {
+      empty("mcStats", "Carregando o histórico de " + M.sel + "…");
+      ["mcHist", "cvTab", "oosTab", "hipTab", "fpTab", "fnTab", "verTab"].forEach(function (id) { empty(id, "—"); });
+      return;
+    }
+    var cfg = TF_CFG[M.sel], to = s.n - 1, from = Math.max(90, to - 1000), mult = st.mult || RISK_ATR;
+
+    /* Monte Carlo: a ordem dos trades importa. A mesma lista de resultados, embaralhada mil vezes. */
+    (function () {
+      var ds = mlDataset(), seq = [];
+      if (ds) ds.forEach(function (d) { seq.push(d.r); });
+      var real = M.feed.filter(function (x) { return !x.test && x.done && rOf(x) != null; }).map(function (x) { return rOf(x); });
+      var fonte = real.length >= 8 ? real : seq, nome = real.length >= 8 ? "seus gatilhos fechados" : "gatilhos medidos no histórico";
+      if (fonte.length < 8) { empty("mcStats", "Poucos trades para simular."); empty("mcHist", "—"); return; }
+      var N = 1000, fin = [], dds = [], cinco = 0, i, q;
+      function rnd(n) { return Math.floor(Math.random() * n); }
+      for (i = 0; i < N; i++) {
+        var eq = 0, peak = 0, dd = 0, runL = 0;
+        var idx = fonte.map(function (_, j) { return j; });
+        for (q = idx.length - 1; q > 0; q--) { var j2 = rnd(q + 1), tmp = idx[q]; idx[q] = idx[j2]; idx[j2] = tmp; }
+        for (q = 0; q < idx.length; q++) {
+          var r = fonte[idx[q]];
+          eq += r; if (eq > peak) peak = eq;
+          dd = Math.max(dd, peak - eq);
+          runL = r < 0 ? runL + 1 : 0;
+          if (runL >= 5) cinco++;
+        }
+        fin.push(eq); dds.push(dd);
+      }
+      fin.sort(function (a, b) { return a - b; }); dds.sort(function (a, b) { return a - b; });
+      var p = function (arr, x) { return arr[Math.min(arr.length - 1, Math.floor(x * arr.length))]; };
+      var soma = 0; fonte.forEach(function (r) { soma += r; });
+      el("mcStats").innerHTML = [
+        ["Caminhos simulados", N, "ordem aleatória dos mesmos " + fonte.length + " trades"],
+        ["Soma real dos trades", rStr(soma), "ordem que de fato aconteceu"],
+        ["Resultado p5 / mediana / p95", rStr(p(fin, .05)) + " / " + rStr(p(fin, .5)) + " / " + rStr(p(fin, .95)), "só a ordem muda: tudo isso era possível"],
+        ["Drawdown mediano", p(dds, .5).toFixed(1).replace(".", ",") + "R", "pior retração do caminho"],
+        ["Drawdown p95", p(dds, .95).toFixed(1).replace(".", ",") + "R", "quase o pior cenário de ordem"],
+        ["Sequência de 5 perdas", pctI(cinco / N) + "% dos caminhos", "probabilidade em " + fonte.length + " trades · fonte: " + nome]
+      ].map(function (c) { return '<div class="ind"><div class="lbl">' + c[0] + '</div><b>' + c[1] + '</b><small>' + c[2] + "</small></div>"; }).join("");
+      /* histograma simples do resultado final */
+      var mn = p(fin, 0), mx = p(fin, .999), B = 12, cnt = [];
+      for (i = 0; i < B; i++) cnt.push(0);
+      fin.forEach(function (v) { var b = Math.min(B - 1, Math.floor((v - mn) / Math.max(1e-9, mx - mn) * B)); cnt[b]++; });
+      var cmax = Math.max.apply(null, cnt);
+      el("mcHist").innerHTML = '<div class="histo">' + cnt.map(function (c, b) {
+        var a = mn + (mx - mn) * (b + .5) / B;
+        return '<div class="hcol" title="' + rStr(a) + ' · ' + c + ' caminhos"><i style="height:' + Math.round(c / cmax * 100) + '%"></i><span>' + rStr(a) + "</span></div>";
+      }).join("") + "</div>";
+    })();
+
+    /* validação cruzada temporal: janelas em expansão, cada bloco testado com o que veio antes */
+    (function () {
+      var lo = Math.max(90, s.n - 1200), span = s.n - 1 - lo, K = 4, rows = [];
+      if (span < 400) { empty("cvTab", "Histórico curto para quatro dobras."); return; }
+      var step = Math.floor(span / K);
+      for (var f = 0; f < K; f++) {
+        var a = lo + f * step, b = f === K - 1 ? s.n - 1 : lo + (f + 1) * step;
+        var test = backtest(s, mult, cfg, a, b);
+        var treino = backtest(s, mult, cfg, from, a);
+        var exp = test.n ? test.rSum / test.n : null, eT = treino.n ? treino.rSum / treino.n : null;
+        rows.push('<tr><td><b>dobra ' + (f + 1) + '</b></td><td>' + hhmm(s.c15[a].t) + " – " + hhmm(s.c15[b].t) + '</td><td>' + test.n + '</td><td>' +
+          (exp == null ? "—" : '<span style="color:' + zcolor(exp) + '">' + rStr(exp) + "</span>") + '</td><td>' +
+          (eT == null ? "—" : rStr(eT)) + "</td><td>" + (test.n < 4 ? "sem amostra" : exp > 0 ? '<span style="color:#35e0a1">positiva fora da amostra</span>' : '<span style="color:#ff5d73">negativa</span>') + "</td></tr>");
+      }
+      el("cvTab").innerHTML = '<table class="wf-table dy-table"><thead><tr><th>Dobra</th><th>Janela testada</th><th>Gatilhos</th><th>Expectância na dobra</th><th>Expectância antes dela</th><th>Veredito</th></tr></thead><tbody>' + rows.join("") + "</tbody></table>";
+    })();
+
+    /* teste fora da amostra: últimos 40% contra os 60% iniciais */
+    (function () {
+      var mid = from + Math.floor((to - from) * 0.6);
+      var tr = backtest(s, mult, cfg, from, mid), va = backtest(s, mult, cfg, mid, to);
+      var eT = tr.n ? tr.rSum / tr.n : null, eV = va.n ? va.rSum / va.n : null;
+      el("oosTab").innerHTML = '<table class="wf-table dy-table"><thead><tr><th>Bloco</th><th>Janela</th><th>Gatilhos</th><th>Alvo 1</th><th>Acerto</th><th>Expectância</th></tr></thead><tbody>' +
+        '<tr><td><b>treino</b></td><td>' + hhmm(s.c15[from].t) + " – " + hhmm(s.c15[mid].t) + '</td><td>' + tr.n + '</td><td>' + (tr.n ? pctI(tr.t1 / tr.n) + "%" : "—") + '</td><td>' + (tr.n ? pctI(tr.win / tr.n) + "%" : "—") + '</td><td>' + (eT == null ? "—" : rStr(eT)) + "</td></tr>" +
+        '<tr><td><b>fora da amostra</b></td><td>' + hhmm(s.c15[mid].t) + " – " + hhmm(s.c15[to].t) + '</td><td>' + va.n + '</td><td>' + (va.n ? pctI(va.t1 / va.n) + "%" : "—") + '</td><td>' + (va.n ? pctI(va.win / va.n) + "%" : "—") + '</td><td style="color:' + zcolor(eV || 0) + '">' + (eV == null ? "—" : rStr(eV)) + "</td></tr></tbody></table>" +
+        '<div class="plan-empty">' + (eT != null && eV != null ? (eT > 0 && eV > 0 ? "A regra sobreviveu fora da amostra: positiva nos dois blocos." : eT > 0 && eV <= 0 ? "Atenção: o que venceu no treino perdeu fora da amostra — sinal clássico de sobreajuste." : "A regra está negativa; o correto agora é não operar, não aumentar o risco.") : "Sem gatilhos suficientes para o teste.") + "</div>";
+    })();
+
+    /* testes automáticos de hipóteses sobre as checagens */
+    (function () {
+      var ds = mlDataset();
+      if (!ds || ds.length < 60) { empty("hipTab", "Sem amostra para testar hipóteses."); return; }
+      function propTest(idx, nome, hip) {
+        var on = ds.filter(function (d) { return d.x[idx]; }), off = ds.filter(function (d) { return !d.x[idx]; });
+        if (on.length < 15 || off.length < 15) return '<tr><td><b>' + nome + '</b></td><td colspan="5">amostra insuficiente em um dos lados</td></tr>';
+        var p1 = 0, p2 = 0, q;
+        for (q = 0; q < on.length; q++) p1 += on[q].y;
+        for (q = 0; q < off.length; q++) p2 += off[q].y;
+        p1 /= on.length; p2 /= off.length;
+        var pp = (p1 * on.length + p2 * off.length) / (on.length + off.length);
+        var se = Math.sqrt(Math.max(1e-9, pp * (1 - pp) * (1 / on.length + 1 / off.length)));
+        var z = (p1 - p2) / se, pv = Math.exp(-0.5 * z * z) * 0.8;
+        var ok = p1 > p2 && pv < 0.1;
+        return '<tr><td><b>' + nome + '</b></td><td>' + hip + '</td><td>' + pctI(p1) + '% <small>n=' + on.length + '</small></td><td>' + pctI(p2) + '% <small>n=' + off.length + '</small></td><td>' +
+          (pv < 0.01 ? "p&lt;0,01" : "p≈" + pv.toFixed(2).replace(".", ",")) + '</td><td>' + (ok ? '<span style="color:#35e0a1"><b>apoiada</b></span>' : '<span style="color:#ff9aa8">não apoiada</span>') + "</td></tr>";
+      }
+      el("hipTab").innerHTML = '<table class="wf-table dy-table"><thead><tr><th>Hipótese</th><th>Comparação</th><th>Checagem ligada</th><th>Checagem desligada</th><th>Significância</th><th>Veredito</th></tr></thead><tbody>' +
+        propTest(5, "ADX ativo melhora o acerto", "gatilhos fortes com DMI positivo vs sem") +
+        propTest(4, "Volume acima da média melhora", "volume &gt; 1,4× a média vs volume normal") +
+        propTest(6, "TF superior alinhado melhora", "1h/4h a favor vs contra") +
+        propTest(0, "Tendência (EMA 21/55) melhora", "preço e médias alinhados vs não") +
+        propTest(1, "Estrutura rompida melhora", "fechamento além dos 20 candles vs dentro") +
+        "</tbody></table><div class=\"plan-empty\">Teste de diferença de proporções com aproximação normal: só checagens com apoio estatístico de verdade continuam valendo o peso que têm.</div>";
+    })();
+
+    /* falsos positivos: sinais que falharam, agrupados por setup */
+    (function () {
+      var ds = mlDataset();
+      if (!ds || !ds.length) { empty("fpTab", "—"); return; }
+      var tab = {};
+      ds.forEach(function (d) {
+        var o = tab[d.set] || (tab[d.set] = { n: 0, f: 0 });
+        o.n++; if (!d.y) o.f++;
+      });
+      var rows = Object.keys(tab).map(function (k) { return { k: k, o: tab[k] }; }).filter(function (x) { return x.o.f >= 2; });
+      rows.sort(function (a, b) { return b.o.f - a.o.f; });
+      el("fpTab").innerHTML = !rows.length ? '<div class="plan-empty">Sem falsos positivos repetidos: nenhum setup falhou duas vezes no histórico medido.</div>' :
+        '<table class="wf-table dy-table"><thead><tr><th>Setup</th><th>Sinais</th><th>Falhas (stop antes do alvo 1)</th><th>Taxa de falso positivo</th></tr></thead><tbody>' +
+        rows.slice(0, 8).map(function (r) {
+          return '<tr><td><b>' + esc(r.k) + '</b></td><td>' + r.o.n + '</td><td style="color:#ff9aa8">' + r.o.f + '</td><td>' + pctI(r.o.f / r.o.n) + "%</td></tr>";
+        }).join("") + "</tbody></table>";
+    })();
+
+    /* falsos negativos: movimentos de 2R+ sem gatilho forte */
+    (function () {
+      var out = [], s2 = s, cfg2 = cfg, n = s2.n;
+      for (var i = Math.max(90, n - 2500); i < n - 60 && out.length < 40; i += 3) {
+        var sig = evalAt(s2, i, cfg2);
+        if (!sig) continue;
+        var best = sig.long.score >= sig.short.score ? sig.long : sig.short;
+        if (best.strong) continue;
+        var a = s2.a[i];
+        if (!(a > 0)) continue;
+        var up = 0, dn = 0, j;
+        for (j = i + 1; j <= i + 60; j++) { up = Math.max(up, s2.highs[j] - s2.closes[i]); dn = Math.max(dn, s2.closes[i] - s2.lows[j]); }
+        if (up >= 2 * a) out.push({ t: s2.c15[i].t, px: s2.closes[i], lado: "compra", r: up / a });
+        else if (dn >= 2 * a) out.push({ t: s2.c15[i].t, px: s2.closes[i], lado: "venda", r: dn / a });
+      }
+      var tot = 0;
+      el("fnTab").innerHTML = '<div class="plan-empty">' + out.length + " movimentos de 2× ATR ou mais sem gatilho forte no histórico medido. Os mais recentes:</div>" +
+        (out.length ? '<table class="wf-table dy-table"><thead><tr><th>Quando</th><th>Lado perdido</th><th>Preço na época</th><th>Movimento</th></tr></thead><tbody>' +
+        out.slice(0, 6).map(function (o) {
+          return '<tr><td>' + hhmm(o.t) + '</td><td><b>' + o.lado + '</b></td><td>$' + fmt(o.px) + '</td><td style="color:#e8b04a">' + o.r.toFixed(1).replace(".", ",") + "× ATR</td></tr>";
+        }).join("") + "</tbody></table>" : "");
+    })();
+
+    /* comparação entre versões */
+    (function () {
+      var vers = loadVers();
+      var tr = backtest(s, mult, cfg, from, to);
+      var cur = { ts: Date.now(), tf: M.sel, mult: mult, exp: tr.n ? tr.rSum / tr.n : null, hit: tr.n ? tr.win / tr.n : null, n: tr.n, t1: tr.n ? tr.t1 / tr.n : null };
+      function row(v, atual) {
+        return '<tr' + (atual ? ' style="background:rgba(79,224,255,.05)"' : "") + '><td>' + (atual ? "<b>agora</b>" : new Date(v.ts).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })) + '</td><td>' + v.tf + '</td><td>' + String(v.mult).replace(".", ",") + '×</td><td>' + v.n + '</td><td>' + (v.t1 == null ? "—" : pctI(v.t1) + "%") + '</td><td>' + (v.hit == null ? "—" : pctI(v.hit) + "%") + '</td><td style="color:' + zcolor(v.exp || 0) + '">' + (v.exp == null ? "—" : rStr(v.exp)) + "</td></tr>";
+      }
+      el("verTab").innerHTML = '<table class="wf-table dy-table"><thead><tr><th>Versão</th><th>TF</th><th>Stop</th><th>Gatilhos</th><th>Alvo 1</th><th>Acerto</th><th>Expectância</th></tr></thead><tbody>' +
+        vers.slice(-5).map(function (v) { return row(v, false); }).join("") + row(cur, true) + "</tbody></table>";
+    })();
+  }
+  (function wireValidacao() {
+    var sec = el("validacao");
+    if (!sec) return;
+    sec.addEventListener("click", function (e) {
+      var b = e.target && e.target.closest ? e.target.closest("[data-versave]") : null;
+      if (!b) return;
+      var st = selSt(), s = st && st.series;
+      if (!s) return;
+      var cfg = TF_CFG[M.sel], to = s.n - 1, from = Math.max(90, to - 1000);
+      var tr = backtest(s, st.mult || RISK_ATR, cfg, from, to);
+      var vers = loadVers();
+      vers.push({ ts: Date.now(), tf: M.sel, mult: st.mult || RISK_ATR, exp: tr.n ? tr.rSum / tr.n : null, hit: tr.n ? tr.win / tr.n : null, n: tr.n, t1: tr.n ? tr.t1 / tr.n : null });
+      saveVers(vers.slice(-8));
+      renderValidacao();
+    });
+  })();
+
+  /* ================= ÁREA 14 · AGENTES ================= */
+  function renderAgentes() {
+    var tab = el("agTab");
+    if (!tab) return;
+    var d = decisaoAgentes();
+    /* orquestrador: quem rodou e quando */
+    var orq = el("agOrq");
+    if (orq) {
+      var st = selSt(), lastUp = "";
+      if (st && st.series && st.series.c15 && st.series.c15.length) lastUp = hhmmss(st.series.c15[st.series.c15.length - 1].t);
+      orq.innerHTML = '<div class="plan-empty">Ciclo do orquestrador: ' + d.ag.length + ' agentes avaliados em cima do candle de ' + M.sel + " fechado às " + (lastUp || "—") +
+        ". O consenso roda de novo a cada candle fechado e a cada 30 segundos. Vetos na sessão — regime " + IA.blk.regime + " · falso rompimento " + IA.blk.fake + " · chance " + IA.blk.prob + " · confirmação " + IA.blk.conf + ".</div>";
+    }
+    /* votos */
+    tab.innerHTML = '<table class="wf-table dy-table"><thead><tr><th>Agente</th><th>Papel</th><th>Leitura</th><th>Voto</th><th>Confiança</th></tr></thead><tbody>' +
+      d.ag.map(function (a) {
+        var voto = a.veto ? '<span style="color:#e8b04a"><b>BARRA</b></span>' : Math.abs(a.voto) < 0.1 ? '<span style="color:#8a97a8">NEUTRO</span>' : '<span style="color:' + (a.voto > 0 ? "#35e0a1" : "#ff5d73") + '"><b>' + (a.voto > 0 ? "COMPRA" : "VENDA") + " " + Math.abs(a.voto).toFixed(2).replace(".", ",") + "</b></span>";
+        return '<tr><td><b>' + a.nome + '</b></td><td>' + a.papel + '</td><td>' + a.motivos.map(function (m) { return esc(m); }).join("<br>") + '</td><td>' + voto + '</td><td>' + (a.veto ? "—" : a.conf + "%") + "</td></tr>";
+      }).join("") + "</tbody></table>";
+    /* decisão por consenso */
+    var card = el("agVerdict");
+    if (card) {
+      var buy = d.final === "COMPRA", sell = d.final === "VENDA";
+      card.classList.remove("buy", "sell");
+      if (buy) card.classList.add("buy"); if (sell) card.classList.add("sell");
+      el("agTitle").textContent = d.final;
+      el("agWhy").textContent = d.veto ? "Pelo menos um agente barrou: a decisão do conselho é ficar de fora até o veto cessar." :
+        d.lado ? "Maioria ponderada a favor da " + (d.lado === "long" ? "compra" : "venda") + " com concordância de " + Math.round(Math.abs(d.v) * 100) + "% do voto máximo." :
+        "Votos em equilíbrio: nenhum lado tem vantagem suficiente para justificar risco.";
+      el("agScore").textContent = pctI(d.conf) + "%";
+      el("agSide").textContent = d.lado ? (d.lado === "long" ? "consenso de compra" : "consenso de venda") : "sem lado";
+      var bar = el("agBar");
+      if (bar) bar.innerHTML = '<span class="pp' + (d.lado ? "" : " muted") + '"><i><b style="width:' + Math.round(d.conf * 100) + '%"></b></i>' + pctI(d.conf) + "% de confiança</span>";
+    }
+    /* coordenador: ordem das decisões e o que falta para virar gatilho */
+    var coord = el("agCoord");
+    if (coord) {
+      var st2 = selSt(), steps = [];
+      if (st2 && st2.snap && st2.best) {
+        var b = st2.best, long = b.side === "long";
+        steps.push(["1 · Análise", regName(st2) + " no " + M.sel + " com força " + (st2.snap.regime ? st2.snap.regime.trend : 0) + "/100"]);
+        steps.push(["2 · Estratégia", b.setups && b.setups.length ? b.setups.slice(0, 2).map(function (x) { return x.n; }).join(" + ") : "nenhum setup ativo"]);
+        steps.push(["3 · Consenso", d.final + (d.veto ? " (vetado)" : "") + " · confiança " + pctI(d.conf) + "%"]);
+        var iqe = st2.iq;
+        steps.push(["4 · Portão WLP", iqe ? (iqe.ok ? "chance " + (iqe.p == null ? "—" : pctI(iqe.p) + "%") + " · confirmação " + (iqe.conf == null ? "—" : pctI(iqe.conf) + "%") + " · liberado" : "barrado: " + iqe.why) : "fora das minutagens que publicam"]);
+        var g = gate(M.sel, b.side, Date.now());
+        steps.push(["5 · Contenção", g.ok ? "espaçamento e limite diário ok" : g.why]);
+        steps.push(["6 · Execução", g.ok && iqe && iqe.ok && d.lado && !d.veto ? "todos os agentes alinhados: gatilho elegível para publicação" : "aguardando: o coordenador não força decisão sem unanimidade das etapas"]);
+      } else steps.push(["—", "motor carregando…"]);
+      coord.innerHTML = '<table class="wf-table dy-table"><thead><tr><th>Etapa</th><th>Estado</th></tr></thead><tbody>' +
+        steps.map(function (s2) { return '<tr><td><b>' + s2[0] + '</b></td><td>' + s2[1] + "</td></tr>"; }).join("") + "</tbody></table>";
+    }
+  }
+  function regName(st) { return st && st.snap && st.snap.regime ? st.snap.regime.nome : "—"; }
+
+  /* ================= ÁREA 15 · SISTEMA ================= */
+  function renderSistema() {
+    if (!el("intGrid")) return;
+    var st = selSt(), s = st && st.series, now = Date.now();
+    var empty = function (id, msg) { var n = el(id); if (n) n.innerHTML = '<div class="plan-empty">' + msg + "</div>"; };
+
+    /* monitor de integridade */
+    (function () {
+      var tfMs = { "1m": 120000, "5m": 600000, "15m": 1800000, "30m": 3600000, "1h": 7200000 };
+      var dados = M.data[M.sel] || [];
+      var lastT = dados.length ? dados[dados.length - 1].t : 0;
+      var fresh = lastT && now - lastT < (tfMs[M.sel] || 600000) * 2;
+      var wsOk = !!(M.ws && M.ws.readyState === 1);
+      var ofOk = !!OF.ready;
+      var motorOk = !!(st && st.snap);
+      var histOk = !!(s && s.n >= 600);
+      var calOk = !!(st && st.calib && !st.calib.fallback);
+      var storeOk = true;
+      try { localStorage.setItem("wlp.probe", "1"); localStorage.removeItem("wlp.probe"); } catch (e) { storeOk = false; }
+      var abertos = M.feed.filter(function (x) { return !x.test && !x.done; });
+      var velhos = abertos.filter(function (x) { return now - x.t > 6 * 3600000; }).length;
+      var checks = [
+        ["Candles da Binance", fresh, fresh ? "último candle de " + M.sel + " às " + hhmmss(lastT) : "feed parado desde " + (lastT ? hhmmss(lastT) : "—")],
+        ["WebSocket de preço", wsOk, wsOk ? "conectado · 5 minutagens ao vivo" : "desconectado — reconectando sozinho"],
+        ["Order flow", ofOk, ofOk ? "aggTrade + depth20 ativos" : "sem fluxo: o gatilho não usa delta agora"],
+        ["Motor de análise", motorOk, motorOk ? "snapshot pronto no candle fechado" : "calculando o primeiro snapshot"],
+        ["Histórico carregado", histOk, histOk ? s.n + " candles em " + M.sel : "histórico curto ainda"],
+        ["Calibração de stop", calOk, st && st.calib ? (calOk ? "stop " + String(st.mult).replace(".", ",") + "× validado fora da amostra" : "fallback 1,8×: nenhum múltiplo passou na validação") : "—"],
+        ["Armazenamento local", storeOk, storeOk ? "diário e preferências graváveis" : "localStorage indisponível — nada persiste"],
+        ["Diário sem sinais vencidos", velhos === 0, abertos.length ? abertos.length + " abertos" + (velhos ? " · " + velhos + " sem atualização há 6 h+ (confira manualmente)" : " · todos atualizados") : "nenhum gatilho aberto"]
+      ];
+      var okN = checks.filter(function (c) { return c[1]; }).length;
+      el("intGrid").innerHTML = '<div class="ind"><div class="lbl">Saúde do sistema</div><b style="color:' + (okN === checks.length ? "#35e0a1" : okN >= checks.length - 2 ? "#e8b04a" : "#ff5d73") + '">' + Math.round(okN / checks.length * 100) + "%</b><small>" + okN + " de " + checks.length + " verificações ok</small></div>" +
+        checks.map(function (c) {
+          return '<div class="ind"><div class="lbl">' + c[0] + '</div><b style="color:' + (c[1] ? "#35e0a1" : "#ff5d73") + '">' + (c[1] ? "ok" : "falha") + '</b><small>' + c[2] + "</small></div>";
+        }).join("");
+    })();
+    if (!s || s.n < 400) {
+      ["patBox", "ceTab", "dcCard", "tfTab", "cenGrid", "oeCard", "tmPre", "tmLate", "tmBest"].forEach(function (id) { empty(id, "Carregando o histórico…"); });
+      return;
+    }
+    var i = s.n - 1, snap = st.snap, cfg = TF_CFG[M.sel];
+
+    /* reconhecimento de padrões desconhecidos */
+    (function () {
+      var a = s.a[i] || 0, c = s.c15[i];
+      if (!(a > 0)) { empty("patBox", "—"); return; }
+      var rng = (c.h - c.l) / a, body = Math.abs(c.c - c.o) / Math.max(1e-9, c.h - c.l), volX = s.av[i] > 0 ? s.vols[i] / s.av[i] : 1;
+      var ret = Math.abs(c.c - c.o) / a;
+      var dists = [];
+      for (var k = Math.max(90, i - 1400); k <= i - 7; k += 7) {
+        var ak = s.a[k]; if (!(ak > 0)) continue;
+        var ck = s.c15[k];
+        var d = Math.abs((ck.h - ck.l) / ak - rng) + Math.abs(Math.abs(ck.c - ck.o) / Math.max(1e-9, ck.h - ck.l) - body) + Math.abs((s.av[k] > 0 ? s.vols[k] / s.av[k] : 1) - volX) + Math.abs(Math.abs(ck.c - ck.o) / ak - ret);
+        dists.push(d);
+      }
+      if (!dists.length) { empty("patBox", "—"); return; }
+      dists.sort(function (x, y) { return x - y; });
+      var cur = dists[0], med = dists[Math.floor(dists.length / 2)], p95 = dists[Math.floor(dists.length * 0.95)];
+      var unknown = cur > p95;
+      var pct = Math.min(100, Math.round(cur / Math.max(1e-9, med) * 50));
+      el("patBox").innerHTML = '<div class="ind-grid" style="margin-top:0">' +
+        '<div class="ind"><div class="lbl">Assinatura do candle</div><b>' + rng.toFixed(1).replace(".", ",") + '× ATR</b><small>corpo ' + Math.round(body * 100) + "% do range · volume " + volX.toFixed(1).replace(".", ",") + "× a média</small></div>" +
+        '<div class="ind"><div class="lbl">Distância do vizinho mais próximo</div><b>' + cur.toFixed(2).replace(".", ",") + "</b><small>mediana histórica " + med.toFixed(2).replace(".", ",") + " · p95 " + p95.toFixed(2).replace(".", ",") + "</small></div>" +
+        '<div class="ind"><div class="lbl">Veredito</div><b style="color:' + (unknown ? "#e8b04a" : "#35e0a1") + '">' + (unknown ? "DESCONHECIDO" : "conhecido") + '</b><small>' + (unknown ? "este candle não se parece com nada do histórico recente: reduza o tamanho e trate a chance como menos confiável" : "o padrão tem vizinhos próximos no histórico — a estatística vale") + "</small></div></div>";
+    })();
+
+    /* análise de causa e efeito: o que antecedeu acertos e erros reais */
+    (function () {
+      var L = aprender(), fat = [];
+      Object.keys(L.setups).forEach(function (k) { var o = L.setups[k]; if (o.n >= 1) fat.push({ n: k, o: o, tipo: "setup" }); });
+      Object.keys(L.regs).forEach(function (k) { var o = L.regs[k]; if (o.n >= 1) fat.push({ n: "regime: " + (IA_REG[k] || k), o: o, tipo: "regime" }); });
+      if (!fat.length) { empty("ceTab", "Sem gatilhos fechados ainda: as causas aparecem com os primeiros resultados."); return; }
+      fat.sort(function (x, y) { return y.o.r / y.o.n - x.o.r / x.o.n; });
+      var row = function (f) {
+        return '<tr><td><b>' + esc(f.n) + '</b> <small>' + f.tipo + '</small></td><td>' + f.o.n + '</td><td>' + pctI(f.o.w / f.o.n) + '%</td><td style="color:' + zcolor(f.o.r / f.o.n) + '">' + rStr(f.o.r / f.o.n) + "</td></tr>";
+      };
+      el("ceTab").innerHTML = '<div class="plan-empty">Correlação não é causa, mas repetição com amostra é o melhor indicador disponível. Fatores com 2+ ocorrências:</div>' +
+        '<table class="wf-table dy-table"><thead><tr><th>Fator que antecedeu lucro</th><th>n</th><th>Acerto</th><th>R médio</th></tr></thead><tbody>' +
+        fat.filter(function (f) { return f.o.n >= 2 && f.o.r / f.o.n > 0; }).slice(0, 4).map(row).join("") + "</tbody></table>" +
+        '<table class="wf-table dy-table" style="margin-top:8px"><thead><tr><th>Fator que antecedeu prejuízo</th><th>n</th><th>Acerto</th><th>R médio</th></tr></thead><tbody>' +
+        fat.filter(function (f) { return f.o.n >= 2 && f.o.r / f.o.n <= 0; }).slice(-4).reverse().map(row).join("") + "</tbody></table>";
+    })();
+
+    /* decisão por confiança */
+    (function () {
+      var d = decisaoAgentes();
+      var stI = selSt();
+      var calibra = 0.5;
+      var ds = mlDataset(), m = ds && ds.length >= 40 ? mlTrain(ds) : null;
+      if (m && m.accV != null) calibra = Math.max(0, Math.min(1, m.accV));
+      var conf = d.conf * 0.55 + calibra * 0.30 + (stI && stI.iq && stI.iq.conf != null ? stI.iq.conf : 0.5) * 0.15;
+      conf = Math.max(0, Math.min(0.97, conf));
+      var tier = conf >= 0.75 ? ["ALTA", "#35e0a1", "tamanho cheio permitido"] : conf >= 0.55 ? ["MÉDIA", "#e8b04a", "meio tamanho: a confiança não é plena"] : ["BAIXA", "#ff5d73", "ficar de fora até a confiança subir"];
+      var card = el("dcCard");
+      card.classList.remove("buy", "sell");
+      if (d.final === "COMPRA") card.classList.add("buy"); if (d.final === "VENDA") card.classList.add("sell");
+      el("dcTitle").textContent = d.final + " · confiança " + tier[0];
+      el("dcWhy").textContent = "Composta do consenso dos agentes (" + pctI(d.conf) + "%), da acertividade do modelo fora da amostra (" + (m && m.accV != null ? pctI(m.accV) : "—") + "%) e da confirmação adaptativa. " + tier[2] + ".";
+      el("dcScore").textContent = pctI(conf) + "%";
+      el("dcSide").textContent = "nível " + tier[0].toLowerCase();
+    })();
+
+    /* seletor inteligente de timeframes */
+    (function () {
+      var rows = TFS.map(function (tf) {
+        var t2 = M.T[tf];
+        if (!t2 || !t2.series || !t2.snap) return { tf: tf, sc: -1, mot: "carregando" };
+        var s2 = t2.series, i2 = s2.n - 1, rg = regimeOf(s2, i2), b = t2.best;
+        var volX = s2.av[i2] > 0 ? s2.vols[i2] / s2.av[i2] : 0;
+        var sc = rg.trend * 0.4 + Math.min(20, rg.adx * 0.4) + (b ? (b.strong ? 20 : b.score / 9 * 10) : 0) + Math.min(10, volX * 4) + (b && b.strong && !rg.range ? 5 : 0);
+        var mot = rg.nome + (b && b.strong ? " · gatilho forte " + (b.side === "long" ? "de compra" : "de venda") : b && b.score ? " · placar " + b.score + "/9" : "") + " · ADX " + rg.adx.toFixed(0);
+        return { tf: tf, sc: sc, mot: mot, strong: !!(b && b.strong), side: b && b.side };
+      });
+      rows.sort(function (a, b) { return b.sc - a.sc; });
+      el("tfTab").innerHTML = '<table class="wf-table dy-table"><thead><tr><th>#</th><th>Minutagem</th><th>Pontuação</th><th>Leitura</th><th>Recomendação</th></tr></thead><tbody>' +
+        rows.map(function (r, k) {
+          return '<tr><td>' + (k + 1) + '</td><td><b>' + r.tf + '</b>' + (r.tf === M.sel ? ' <small>selecionada</small>' : "") + '</td><td>' + Math.round(r.sc) + '</td><td>' + r.mot + '</td><td>' +
+            (k === 0 ? '<span style="color:#ffd98a"><b>melhor agora</b></span>' : r.strong ? (r.side === "long" ? '<span style="color:#35e0a1">sinal de compra ativo</span>' : '<span style="color:#ff5d73">sinal de venda ativo</span>') : "contexto") + "</td></tr>";
+        }).join("") + "</tbody></table>";
+    })();
+
+    /* previsão de cenários múltiplos */
+    (function () {
+      var cen = cenariosPrevisao(s, i);
+      var cards = [
+        { t: "Continuação", p: cen.pCon, d: cen.dirBias ? "o movimento atual segue no sentido " + (cen.dirBias === "long" ? "da alta" : "da baixa") : "o deslocamento recente se repete", bias: cen.dirBias },
+        { t: "Reversão", p: cen.pRev, d: "retorno à média contra o movimento das últimas pernadas — RSI em " + Math.round(cen.rsi), bias: cen.dirBias === "long" ? "short" : cen.dirBias === "short" ? "long" : null },
+        { t: "Lateralização", p: cen.pLat, d: "preço preso entre " + fmt(cen.lo) + " e " + fmt(cen.hi) + " sem energia para romper", bias: null }
+      ];
+      var maxP = Math.max(cards[0].p, cards[1].p, cards[2].p);
+      el("cenGrid").innerHTML = cards.map(function (c2) {
+        var cls = c2.bias === "long" ? "up" : c2.bias === "short" ? "down" : "neutral";
+        return '<div class="pat ' + cls + '"><div class="bias">' + (c2.p === maxP ? "mais provável" : "cenário") + '</div><h4>' + c2.t + " · " + pctI(c2.p) + "%</h4>" +
+          '<div class="meta">' + c2.d + '</div><div class="bar"><i style="width:' + Math.round(c2.p * 100) + '%"></i></div></div>";
+      }).join("");
+    })();
+
+    /* detector de oportunidades emergentes */
+    (function () {
+      var rg = regimeOf(s, i), hi = -Infinity, lo = Infinity, volSum = 0, volN = 0, k;
+      for (k = i - 30; k <= i; k++) { if (s.highs[k] > hi) hi = s.highs[k]; if (s.lows[k] < lo) lo = s.lows[k]; }
+      for (k = i - 30; k <= i - 10; k++) { volSum += s.vols[k]; volN++; }
+      var volMed = volN ? volSum / volN : 0;
+      var secVol = volMed > 0 ? s.vols[i] / volMed : 1;
+      var compressao = rg.bw < 0.8 && secVol < 0.85 && (hi - lo) / (s.a[i] || 1) < 30;
+      var direcao = (s.e21[i] > s.e55[i] ? "compra" : s.e21[i] < s.e55[i] ? "venda" : "sem viés");
+      el("oeCard").innerHTML = '<div class="ind-grid" style="margin-top:0">' +
+        '<div class="ind"><div class="lbl">Estado</div><b style="color:' + (compressao ? "#e8b04a" : "#8a97a8") + '">' + (compressao ? "COMPRESSÃO" : "nada se formando") + '</b><small>' + (compressao ? "volatilidade e volume secando juntos" : "largura de Bollinger e volume dentro do padrão") + "</small></div>" +
+        '<div class="ind"><div class="lbl">Gatilhos de rompimento</div><b>' + fmt(hi) + " / " + fmt(lo) + '</b><small>máxima e mínima dos últimos 30 candles</small></div>' +
+        '<div class="ind"><div class="lbl">Viés</div><b>' + direcao + '</b><small>' + (compressao ? "rompeu junto com volume: aí sim entra a estatística do WLP" : "aguardar a compressão formar") + "</small></div></div>";
+    })();
+
+    /* detector de entrada prematura */
+    (function () {
+      var b = st.best, raz = [];
+      if (b && b.strong) raz.push(["ok", "gatilho forte confirmado no candle fechado"]);
+      else {
