@@ -418,7 +418,7 @@
       el("cenGrid").innerHTML = cards.map(function (c2) {
         var cls = c2.bias === "long" ? "up" : c2.bias === "short" ? "down" : "neutral";
         return '<div class="pat ' + cls + '"><div class="bias">' + (c2.p === maxP ? "mais provável" : "cenário") + '</div><h4>' + c2.t + " · " + pctI(c2.p) + "%</h4>" +
-          '<div class="meta">' + c2.d + '</div><div class="bar"><i style="width:' + Math.round(c2.p * 100) + '%"></i></div></div>";
+          '<div class="meta">' + c2.d + '</div><div class="bar"><i style="width:' + Math.round(c2.p * 100) + '%"></i></div></div>';
       }).join("");
     })();
 
