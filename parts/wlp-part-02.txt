@@ -1,0 +1,547 @@
+          <span class="eyebrow">01 · Operação · risco</span>
+          <h2>Proteção <span class="t-gold">do capital</span>.</h2>
+        </div>
+        <p class="lede">Limite diário, sequência de perdas e janela de notícias. Quando um limite estoura, o WLP para de publicar gatilho — não adianta o sinal estar bonito.</p>
+      </div>
+
+      <div class="risk-grid">
+        <div class="app-card">
+          <div class="card-head"><h3>Qualidade dos sinais</h3><span id="qualitySide">histórico</span></div>
+          <div class="ind-grid" id="qualityGrid" style="margin-top:0;padding:14px"></div>
+          <div class="quality-body" id="qualityTable"></div>
+        </div>
+
+        <div class="app-card">
+          <div class="card-head"><h3>Notícias e eventos</h3><span id="newsSide">—</span></div>
+          <div class="news-body">
+            <div class="news-add">
+              <input id="evWhen" type="datetime-local" aria-label="data e hora do evento">
+              <select id="evImp" aria-label="impacto"><option value="alta">alto impacto</option><option value="média">médio impacto</option></select>
+              <input id="evTitle" type="text" maxlength="60" placeholder="ex.: CPI, FOMC, payroll" aria-label="nome do evento">
+              <button class="chip" id="evAdd">Adicionar</button>
+            </div>
+            <div id="evList" class="ev-list"></div>
+            <div class="risk-note" id="newsStatus">Sem evento na janela agora.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  </section>
+
+  <!-- ================= ÁREA 02 · GRÁFICO ================= -->
+  <section class="app-section" id="grafico">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow">02 · Análise</span>
+          <h2>O preço, <span class="t-gold">cru</span>.</h2>
+        </div>
+        <p class="lede ">Candles da Binance em tempo real, com o candle em formação, as duas médias do motor, o plano (entrada, stop e alvos) e um triângulo em cada gatilho publicado. Roda do mouse dá zoom, arrastar move, mira mostra a leitura do candle. Troque a minutagem no topo.</p>
+      </div>
+
+      <div class="app-card chart-card">
+        <div class="card-head">
+          <h3>BTC/USDT</h3>
+          <span id="chartTfLabel">1m</span>
+          
+        </div>
+        <canvas id="priceChart" height="460"></canvas>
+        <div class="chart-legend">
+          <span class="lg e21">EMA 21</span>
+          <span class="lg e55">EMA 55</span>
+          <span class="lg vol">Volume</span>
+          <span class="lg" style="color:#35e0a1">▲ compra</span>
+          <span class="lg" style="color:#ff5d73">▼ venda</span>
+          <button class="chip" id="chartReset" style="padding:6px 9px">Reiniciar zoom</button>
+          <span id="chartMeta">—</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= ÁREA 03 · CONFLUÊNCIA ================= -->
+  <section class="app-section" id="confluencia">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow">03 · Análise</span>
+          <h2>Nove checagens,<br><span class="t-gold">nenhuma opinião</span>.</h2>
+        </div>
+        <p class="lede ">Compra e venda são avaliadas ao mesmo tempo, com nove checagens, a nona é o setup de preço (Fibonacci, SMC, EMA 8/17, divergência, price action…). O limite é um só em todas as minutagens: 8 de 9, com estrutura rompida, ADX ativo, volume, 1 hora alinhada e espaço até o próximo obstáculo obrigatórios. Mercado lateral, exaustão, rompimento falso, tendência fraca, janela de notícia, limite diário e sequência de perdas barram o gatilho.</p>
+      </div>
+
+      <div class="app-card">
+        <table class="conf">
+          <thead>
+            <tr><th>Condição</th><th>Leitura agora</th><th class="c">Compra</th><th class="c">Venda</th></tr>
+          </thead>
+          <tbody id="confBody">
+            <tr><td class="nm">Calculando…</td><td class="val">—</td><td class="c nope">·</td><td class="c nope">·</td></tr>
+          </tbody>
+          <tfoot>
+            <tr><td colspan="2">Confirmação forte: 8 de 9 + estrutura + ADX + 1h + espaço</td><td class="c"><b id="confSumL">0</b></td><td class="c"><b id="confSumS">0</b></td></tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= ÁREA 04 · PADRÕES ================= -->
+  <section class="app-section" id="padroes">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow">04 · Análise</span>
+          <h2>Padrões <span class="t-gold">no candle fechado</span>.</h2>
+        </div>
+        <p class="lede ">Setups de preço e padrões de candle da minutagem selecionada: Fibonacci, order block, FVG, BOS/CHOCH, sweep de liquidez, EMA 8/17, linhas de tendência, divergência, engolfo, martelo, rompimentos, rompimento falso, exaustão e divergência de volume. Cada padrão mostra o desempenho no treino e na validação.</p>
+      </div>
+      <div class="pattern-grid" id="patterns">
+        <div class="pat neutral"><div class="bias">aguardando</div><h4>Lendo candles…</h4><div class="meta">—</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= ÁREA 05 · INDICADORES ================= -->
+  <section class="app-section" id="indicadores"><div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow">05 · Análise</span>
+          <h2>Os números <span class="t-gold">do motor</span>.</h2>
+        </div>
+        <p class="lede ">Tudo que entra na conta, aberto na tela: médias, RSI, MACD, ATR, volume relativo e a variação das últimas 24 horas.</p>
+      </div>
+      <div class="ind-grid" id="indGrid">
+        <div class="ind"><div class="lbl">Preço</div><b>—</b><small>carregando</small></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= ÁREA 06 · ORDER FLOW ================= -->
+  <section class="app-section" id="fluxo"><div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow">06 · Fluxo · prioridade nº 1</span>
+          <h2>Order Flow,<br><span class="t-gold">em tempo real</span>.</h2>
+        </div>
+        <p class="lede ">Negócios individuais (<code>aggTrade</code>) e profundidade do livro (<code>depth20</code>) da Binance por WebSocket: delta, CVD, footprint, absorção, imbalance, parede de liquidez e spread. O candle mostra o resultado; o fluxo mostra quem empurrou.</p>
+      </div>
+
+      <div class="app-card">
+        <div class="of-bar">
+          <span class="of-dot" id="ofDot"></span>
+          <span id="ofStatus">conectando ao fluxo…</span>
+          <span class="of-tag" id="ofSym">BTCUSDT</span>
+          <span class="of-tag" id="ofTrades">0 negócios</span>
+          <span class="of-tag" id="ofRate">0/s</span>
+          <span style="margin-left:auto" id="ofClock">—</span>
+        </div>
+        <div class="of-body">
+          <div class="ind-grid" id="ofGrid" style="margin-top:0">
+            <div class="ind"><div class="lbl">Delta</div><b>—</b><small>aguardando o fluxo</small></div>
+            <div class="ind"><div class="lbl">CVD</div><b>—</b><small>pressão acumulada</small></div>
+            <div class="ind"><div class="lbl">Imbalance</div><b>—</b><small>livro de ofertas</small></div>
+            <div class="ind"><div class="lbl">Absorção</div><b>—</b><small>ordem grande contra o fluxo</small></div>
+          </div>
+          <div class="of-split">
+            <div class="app-card">
+              <div class="card-head"><h3>Footprint · volume por nível</h3><span id="fpMeta">1m</span></div>
+              <div class="of-ladder" id="ofLadder"><div class="feed-empty">Aguardando negócios…</div></div>
+            </div>
+            <div class="app-card">
+              <div class="card-head"><h3>Order book · 20 níveis</h3><span id="obMeta">—</span></div>
+              <div class="of-book" id="ofBook"><div class="feed-empty">Aguardando profundidade…</div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sec-head" style="margin-top:52px;margin-bottom:18px">
+        <div>
+          <span class="eyebrow">06.1 · Filtros</span>
+          <h2>Cinco checagens que <span class="t-gold">barram</span> entrada ruim.</h2>
+        </div>
+        <p class="lede ">Mercado lateral, exaustão, divergência de volume, rompimento falso e validação walk-forward — aplicados antes de o sinal virar gatilho.</p>
+      </div>
+      <div class="ind-grid" id="ofExtras" style="margin-top:0">
+        <div class="ind"><div class="lbl">Mercado lateral</div><b>—</b><small>calculando</small></div>
+      </div>
+
+      <div class="app-card" style="margin-top:18px">
+        <div class="card-head"><h3>Validação walk-forward</h3><span id="wfMeta">—</span></div>
+        <table class="wf-table">
+          <thead><tr><th>Bloco</th><th>Janela</th><th>Gatilhos</th><th>Acerto</th><th>Expectância</th><th>Leitura</th></tr></thead>
+          <tbody id="wfBody"><tr><td colspan="6">calculando…</td></tr></tbody>
+        </table>
+        <div class="plan-stats" id="wfFoot">A série é cortada em três blocos contínuos e a mesma regra é testada em cada um: o que importa não é o resultado médio, e sim se ele sobrevive fora da amostra em que foi calibrado.</div>
+      </div>
+
+      <div class="rule-note">
+        <b>Limite honesto.</b> Candles públicos da Binance, atualizados a cada 20 s, mostram o resultado — não a intenção.
+        Delta, CVD, footprint, absorção, imbalance, parede e spread só existem com <b>negócios individuais e profundidade do livro</b>: é o que este painel assina por WebSocket.
+        O histórico de candles não guarda essas informações, então o fluxo vale para o <b>agora</b>; o backtest continua sendo de preço e volume.
+      </div>
+    </div>
+  </section>
+
+    <!-- ================= ÁREA 07 · ESTRATÉGIAS ================= -->
+  <section class="app-section" id="estrategias"><div class="wrap">
+    <div class="sec-head">
+      <div>
+        <span class="eyebrow">07 · Estratégias</span>
+        <h2>As estratégias <span class="t-gold">ativas</span> do WLP.</h2>
+      </div>
+      <p class="lede">Só o que o motor detecta de fato. "Ativa agora" mostra o que está sendo detectado no último candle fechado de cada minutagem. Status: <b>detecção</b> (automática), <b>nova</b> (adicionada nesta versão), <b>fluxo</b> (order flow em tempo real), <b>alvo</b> (usada para o alvo do plano), <b>filtro</b>, <b>plano</b>, <b>indicador</b>, <b>agregada</b> e <b>validação</b>. Estratégias apenas de catálogo, harmônicos e ondas de Elliott saíram desta versão.</p>
+    </div>
+    <div class="pattern-grid" id="estGrid"><div class="pat neutral"><div class="bias">aguardando</div><h4>Lendo candles…</h4><div class="meta">—</div></div></div>
+  </div></section>
+
+  <!-- ================= ÁREA 08 · DIÁRIO ================= -->
+  <section class="app-section" id="diario">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow">08 · Diário</span>
+          <h2>Diário de <span class="t-gold">operações</span>.</h2>
+        </div>
+        <p class="lede">Todo gatilho entra aqui sozinho, com plano, setup, chance histórica e resultado em R. Marque o que você operou, escreva uma nota e exporte em CSV. Os dados ficam só neste navegador.</p>
+      </div>
+      <div class="area-body">
+        <div class="app-card">
+          <div class="card-head"><h3>Resumo</h3><span id="dyCount">0 sinais</span></div>
+          <div class="dy-tools">
+            <button class="chip on" data-dyf="todos">Todos</button><button class="chip" data-dyf="operei">Operei</button><button class="chip" data-dyf="nao">Não operei</button>
+            <span class="dy-sep"></span>
+            <button class="chip on" data-dytf="todos">1m + 5m</button><button class="chip" data-dytf="1m">1m</button><button class="chip" data-dytf="5m">5m</button>
+            <span class="dy-sep"></span>
+            <button class="chip on" data-dyper="tudo">Tudo</button><button class="chip" data-dyper="7d">7 dias</button><button class="chip" data-dyper="hoje">Hoje</button>
+          </div>
+          <div class="ind-grid" id="dyGrid" style="margin-top:0;padding:14px"></div>
+          <canvas id="dyCurve" style="display:block;width:100%;height:110px"></canvas>
+        </div>
+        <div class="app-card" style="margin-top:14px">
+          <div class="card-head"><h3>Registro de sinais</h3><span><button class="chip" id="dyCsv" style="padding:6px 10px">Exportar CSV</button> <button class="chip" id="dyClear" style="padding:6px 10px">Apagar diário</button></span></div>
+          <div class="dy-wrap" id="dyBody"></div>
+        </div>
+        <div class="app-card" style="margin-top:14px">
+          <div class="card-head"><h3>Probabilidade real por setup</h3><span id="psSide">—</span></div>
+          <div class="dy-tools"><button class="chip on" data-ptf="1m">1m</button><button class="chip" data-ptf="5m">5m</button></div>
+          <div class="dy-wrap" id="psBody"></div>
+          <div class="rule-note" style="margin:12px 14px 14px">
+            <b>Como ler.</b> Cada setup foi medido no histórico carregado com o mesmo plano do gatilho (stop em ATR, alvos 1R/2R/3R). "Chance do alvo 1" é a fração que chegou ao alvo 1 antes do stop, com intervalo de confiança de 95%. Menos de 30 amostras: o WLP não mostra probabilidade. <b>Validado</b> = expectância positiva no treino e na validação e acima do acaso. <b>Reprovado</b> = negativa nos dois: deixa de contar na 9ª checagem.
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= ÁREA 09 · METODOLOGIA ================= -->
+  <section class="app-section" id="metodologia">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow">09 · Sistema</span>
+          <h2>Como o WLP <span class="t-gold">decide</span>.</h2>
+        </div>
+        <p class="lede">Regras públicas, sem caixa-preta: o que entra na confirmação, o que é bloqueado e por que um alerta nunca repete.</p>
+      </div>
+
+      <div class="method">
+        <div class="m">
+          <h4>Multicamadas</h4>
+          <ul>
+            <li><b>5M — contexto:</b> tendência, estrutura, liquidez e direção predominante</li>
+            <li><b>1M — entrada:</b> order flow, CVD, footprint, delta e confirmação do candle</li>
+            <li><b>IA — confirmação:</b> padrões históricos, estatística e probabilidade calibrada</li>
+            <li><b>Resultado:</b> compra ou venda <b>condicionada</b> — as três camadas precisam concordar</li>
+          </ul>
+        </div>
+        <div class="m">
+          <h4>Confirmação</h4>
+          <ul>
+            <li>Candle fechado em 1m, 5m, 15m, 30m e 1h — nunca o em formação; o alerta sai só em 1m e 5m</li>
+            <li>Leitura travada no fechamento, sem repintar</li>
+            <li>8 de 9 condições no 1m e no 5m, com estrutura, ADX, volume e as duas maiores alinhadas</li>
+            <li>Espaço mínimo de 1,4× ATR até o próximo topo/fundo, para o retorno compensar o risco</li>
+          </ul>
+        </div>
+        <div class="m">
+          <h4>Estratégias no setup de preço</h4>
+          <ul>
+            <li><b>Fibonacci:</b> uma leitura só — retração 50–82%, golden pocket / OTE (61,8–78,6%) com confluência de EMA ou zona, e as extensões 1,272 / 1,618 como alvo</li>
+            <li><b>SMC:</b> BOS, CHOCH, MSS, sweep de liquidez (stop hunt), order block e oferta/demanda, FVG</li>
+            <li><b>Tendência:</b> EMA 8 × 17, pullback na EMA 21, VWAP, linha de tendência, canal</li>
+            <li><b>Rompimento:</b> rompimento + reteste, suporte e resistência, cunha</li>
+            <li><b>Reversão:</b> divergência RSI/MACD, Bollinger e retorno à média, engolfo, martelo, momentum</li>
+            <li><b>Fluxo:</b> delta, CVD, footprint, absorção, imbalance e parede de liquidez confirmam a entrada de 1m</li>
+          </ul>
+        </div>
+        <div class="m">
+          <h4>Anti-spam</h4>
+          <ul>
+            <li>1 gatilho por setup em 1m e 5m, até ser invalidado</li>
+            <li>Espera própria por tempo gráfico (15 min no 1m, 60 min no 5m, 90 min no 15m)</li>
+            <li>30 min entre gatilhos de qualquer minutagem</li>
+          </ul>
+        </div>
+        <div class="m">
+          <h4>Proteção de capital</h4>
+          <ul>
+            <li><b>Limite diário:</b> perda acumulada em R do dia; ao atingir, nenhum gatilho é publicado até o dia seguinte</li>
+            <li><b>Sequência de perdas:</b> perdas seguidas até a pausa; um acerto libera de novo</li>
+            <li><b>Notícias:</b> janela em torno do evento cadastrado (alto impacto: 30 min antes, 15 depois) e bloqueio automático de 15 min quando um candle de 1m passa de 3× ATR com volume 3× a média</li>
+            <li><b>Qualidade:</b> acertos, erros, taxa, expectância em R e desempenho por minutagem, sempre à vista</li>
+          </ul>
+        </div>
+
+        <div class="m">
+          <h4>Níveis do plano</h4>
+          <p>Stop calibrado entre 1,4× e 2,2× ATR, mas só com validação: cada múltiplo é medido nos primeiros 60% da janela e conferido nos 40% finais. Se não fica positivo nas duas amostras, o WLP volta para 1,8× ATR em vez de escolher o número que só funcionou no passado. Três alvos em 1R, 2R e 3R, com parciais de 40% / 30% / restante.</p>
+
+          <h4>O que a medição mostra</h4>
+          <p>Com o setup de preço incluído, os números mudaram: a expectância e a taxa de acerto de cada minutagem aparecem no rodapé do plano, recalculadas a cada candle com os mesmos gatilhos. Se a amostra for pequena ou a expectância fraca, o rodapé avisa antes de você operar. Precisão antes de frequência: 15m, 30m e 1h não publicam gatilho — servem de contexto para 1m e 5m.</p>
+
+          <h4>Stop móvel</h4>
+          <p>Cada gatilho aberto é acompanhado a cada candle fechado: no alvo 1 o app avisa para fechar 40% e levar o stop à entrada; no alvo 2, fechar 30% e levar o stop ao alvo 1; no alvo 3, fechar o restante.</p>
+
+          <h4>O que ficou de fora</h4>
+          <p>Harmônicos (Gartley, Bat, Butterfly, Crab), ondas de Elliott, Fibonacci repetido em seis variações, estratégias que só existiam no catálogo e o trailing stop enquanto ele não estiver implementado não aparecem mais na interface. Saíram também os padrões de candle que não decidem nada (doji, marubozu, inside bar isolado, momentum candle e o cruzamento 9/21, que repetia o 8/17) e as entradas duplicadas do catálogo (stop hunt, order block, BOS, CHOCH e MSS avulsos). Catálogo sem detecção não passa de promessa.</p>
+        </div>
+        <div class="m">
+          <h4>Filtros que barram o gatilho</h4>
+          <ul>
+            <li><b>Mercado lateral:</b> ADX, eficiência do movimento, inclinação da EMA 21, largura da faixa e bandas de Bollinger precisam concordar; enquanto concordam, o sinal é barrado</li>
+            <li><b>Tendência forte:</b> o regime vira número de 0 a 100 e só libera acima de 35 — tendência fraca não passa</li>
+            <li><b>Exaustão:</b> clímax de volume com fechamento fraco no extremo, ou delta contra o candle</li>
+            <li><b>Divergência de volume:</b> preço faz novo extremo com volume menor — mostrada como alerta</li>
+            <li><b>Rompimento falso:</b> furou a máxima/mínima de 20 candles e fechou de volta — veta o lado</li>
+            <li><b>Notícia ou volatilidade anormal:</b> janela cadastrada em torno do evento e candle acima de 3× ATR com volume 3× a média pausam o gatilho</li>
+            <li><b>Limite diário e sequência:</b> perda máxima em R ou perdas seguidas atingidas param os gatilhos até o dia seguinte ou até um acerto</li>
+            <li><b>Walk-Forward:</b> a regra é testada em três blocos contínuos; sem bloco positivo, não operar</li>
+          </ul>
+        </div>
+        <div class="m">
+          <h4>Diário e probabilidade</h4>
+          <p>Cada gatilho vira uma linha do diário com resultado em R (alvo 3 = +1,9R, stop depois do alvo 2 = +1,3R, zero a zero = +0,4R, stop cheio = −1R). A chance de cada setup vem do histórico carregado, em amostras sem sobreposição, com treino e validação separados. Menos de 30 amostras: sem probabilidade. Setup com expectância negativa nos dois blocos sai da 9ª checagem.</p>
+        </div>
+        <div class="m">
+          <h4>Fonte e limite</h4>
+          <p>Candles públicos da Binance (<code>BTCUSDT</code>) atualizados a cada 20 s, mais os streams <code>aggTrade</code> e <code>depth20@100ms</code> para o order flow. Leitura de mercado, não recomendação de investimento.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+  <!-- ================= ÁREA 10 · PRICE ACTION ================= -->
+  <section class="app-section" id="priceaction">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow">10 · Price Action</span>
+          <h2>Price Action <span class="t-gold">Trigger Engine</span>.</h2>
+        </div>
+        <p class="lede">Direção, confirmação e invalidação — nada de indicador novo. O 15m dá a direção pela estrutura (topos e fundos, BOS); o 1m espera o CHoCH, o FVG e o reteste no meio do FVG. Stop além do candle do FVG, alvos de 3R e 4R. Se a estrutura quebra, o gatilho é cancelado.</p>
+      </div>
+      <div class="area-body">
+        <div class="app-card verdict" id="paCard">
+          <div>
+            <span class="k">Price Action Trigger Engine · BTC/USDT</span>
+            <h3 id="paTitle">AGUARDAR</h3>
+            <p id="paWhy">Carregando candles de 1m e 15m…</p>
+          </div>
+          <div class="score">
+            <b id="paScore">0/7</b>
+            <span id="paSide">sem direção</span>
+            <em id="paClock">—</em>
+          </div>
+        </div>
+        <div class="app-card plan-card idle" id="paPlan">
+          <div class="card-head"><h3>Plano do gatilho</h3><span class="plan-side" id="paPlanSide">AGUARDAR</span></div>
+          <div class="plan-rows" id="paRows"><div class="plan-empty">Sem plano agora.</div></div>
+          <div class="plan-ctx" id="paCtx"></div>
+          <div class="plan-stats">Entrada no meio do FVG, stop além do candle que produziu o FVG, alvo de 3 a 4 vezes o risco. É um modelo operacional, não garantia de resultado.</div>
+        </div>
+        <div class="app-card" style="margin-top:16px">
+          <div class="card-head"><h3>Checagens</h3><span>direção · confirmação · invalidação</span></div>
+          <table class="conf">
+            <thead><tr><th>Condição</th><th>Leitura agora</th><th class="c">OK</th></tr></thead>
+            <tbody id="paConf"><tr><td class="nm">Calculando…</td><td class="val">—</td><td class="c nope">·</td></tr></tbody>
+          </table>
+          <div class="card-foot"><button class="chip on" id="btnPaNy">Exigir abertura de NY: ligado</button></div>
+        </div>
+        <div class="rule-note">
+          <b>Como lê.</b> Só candles <b>fechados</b>. COMPRA/VENDA só sai com as sete checagens: direção e BOS no 15m, CHoCH, FVG e reteste com reação no 1m, janela de Nova York e estrutura intacta. Fora disso a resposta é <b>AGUARDAR</b>, com o motivo. Este módulo é independente: não publica no feed de gatilhos nem no diário.
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= ÁREA 11 · INTELIGÊNCIA ================= -->
+  <section class="app-section" id="inteligencia">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow">11 · Inteligência</span>
+          <h2>O WLP que <span class="t-gold">aprende</span>.</h2>
+        </div>
+        <p class="lede">Calibração por setup, regime de mercado, ranking estatístico, confluência adaptativa, filtro de falsos rompimentos e aprendizado com o resultado de cada gatilho. O gatilho só sai com chance e confirmação entre 70% e 100%.</p>
+      </div>
+      <div class="area-body">
+        <div class="dy-tools" style="padding:0 0 14px"><button class="chip on" data-itf="1m">1m</button><button class="chip" data-itf="5m">5m</button></div>
+        <div class="app-card"><div class="card-head"><h3>Portão do gatilho</h3><span id="iaVer">—</span></div><div class="dy-wrap" id="iaGate"></div></div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Regime de mercado</h3><span id="iaRegNome">—</span></div><div class="ind-grid" id="iaRegGrid" style="margin-top:0;padding:14px"></div><div class="dy-wrap" id="iaRegTab"></div></div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Pontuação adaptativa de confluência</h3><span id="iaPesoN">—</span></div><div class="dy-wrap" id="iaPesos"></div></div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Ranking estatístico de setups</h3><span id="iaRankN">—</span></div><div class="dy-wrap" id="iaRank"></div></div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Filtro de falsos rompimentos</h3><span id="iaFakeN">—</span></div><div class="dy-wrap" id="iaFake"></div></div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Aprendizado por resultado</h3><span id="iaLearnN">—</span></div><div class="dy-wrap" id="iaLearn"></div></div>
+        <div class="rule-note" style="margin-top:14px"><b>Como o WLP decide.</b> A chance da operação mistura a taxa histórica de gatilhos iguais com a taxa dos setups ativos, calibradas por regime e corrigidas pelos resultados reais do seu diário (cada operação fechada pesa 3 amostras históricas). Amostras pequenas são puxadas para a taxa-base do lado, então 3 acertos em 3 nunca viram 100%. Depois de uma fase ruim (menos de 40% de acerto nos últimos 10 gatilhos), o mínimo sobe de 70% para 75%.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= ÁREA 12 · APRENDIZADO ================= -->
+  <section class="app-section" id="aprendizado">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow">12 · Aprendizado</span>
+          <h2>Aprendizado <span class="t-gold">supervisionado</span>.</h2>
+        </div>
+        <p class="lede">Um modelo treinado nos gatilhos fortes do próprio histórico: as nove checagens entram, o resultado (alvo 1 antes do stop) sai. Com memória de erros e acertos, recalibração de probabilidades, detecção de estratégias degradadas, otimização automática de parâmetros e autocorreção. Tudo calculado no navegador, na minutagem selecionada no topo.</p>
+      </div>
+      <div class="area-body">
+        <div class="app-card"><div class="card-head"><h3>Modelo supervisionado</h3><span id="apVer">—</span></div>
+          <div class="ind-grid" id="apModel" style="margin-top:0;padding:14px"><div class="ind"><div class="lbl">Modelo</div><b>—</b><small>carregando</small></div></div>
+          <div class="dy-wrap" id="apPesos"></div>
+        </div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Recalibração de probabilidades</h3><span>previsto × real</span></div>
+          <div class="dy-wrap" id="apCalib"></div>
+        </div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Memória de erros e acertos</h3><span>diário</span></div>
+          <div class="dy-wrap" id="apMemoria"></div>
+        </div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Detecção de estratégias degradadas</h3><span>treino × validação</span></div>
+          <div class="dy-wrap" id="apDegr"></div>
+        </div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Otimização automática de parâmetros</h3><span>grade de stops</span></div>
+          <div class="dy-wrap" id="apGrid"></div>
+        </div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Autocorreção de estratégias</h3><span>ações já tomadas</span></div>
+          <div class="dy-wrap" id="apAuto"></div>
+        </div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Aprendizado por regime de mercado</h3><span>histórico × seus sinais</span></div>
+          <div class="dy-wrap" id="apRegime"></div>
+        </div>
+        <div class="rule-note" style="margin-top:14px"><b>Sem mágica.</b> O modelo é uma regressão logística treinada por gradiente nos sinais de placar 8+/9 do histórico carregado — 70% treino, 30% validação, sem repintar. Se a validação não bater a taxa-base, o painel diz isso em vez de inventar precisão.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= ÁREA 13 · VALIDAÇÃO ================= -->
+  <section class="app-section" id="validacao">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow">13 · Validação</span>
+          <h2>Provar antes <span class="t-gold">de confiar</span>.</h2>
+        </div>
+        <p class="lede">Simulação Monte Carlo, validação cruzada temporal, teste fora da amostra, testes automáticos de hipóteses, análise de falsos positivos e falsos negativos e comparação entre versões da estratégia. O objetivo é um só: separar sorte de método.</p>
+      </div>
+      <div class="area-body">
+        <div class="app-card"><div class="card-head"><h3>Simulação Monte Carlo</h3><span>1.000 caminhos</span></div>
+          <div class="ind-grid" id="mcStats" style="margin-top:0;padding:14px"><div class="ind"><div class="lbl">Monte Carlo</div><b>—</b><small>carregando</small></div></div>
+          <div id="mcHist" style="padding:0 14px 14px"></div>
+        </div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Validação cruzada temporal</h3><span>4 dobras em expansão</span></div>
+          <div class="dy-wrap" id="cvTab"></div>
+        </div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Teste fora da amostra</h3><span>60% treino · 40% holdout</span></div>
+          <div class="dy-wrap" id="oosTab"></div>
+        </div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Testes automáticos de hipóteses</h3><span>checagem por checagem</span></div>
+          <div class="dy-wrap" id="hipTab"></div>
+        </div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Análise de falsos positivos</h3><span>sinais que falharam</span></div>
+          <div class="dy-wrap" id="fpTab"></div>
+        </div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Análise de falsos negativos</h3><span>movimentos perdidos</span></div>
+          <div class="dy-wrap" id="fnTab"></div>
+        </div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Comparação entre versões de estratégias</h3><span><button class="chip" data-versave="1" style="padding:6px 10px">Salvar versão atual</button></span></div>
+          <div class="dy-wrap" id="verTab"></div>
+          <div class="rule-note" style="margin:12px 14px 14px"><b>Como usar.</b> Salve a versão antes de mudar qualquer parâmetro ou minutagem; o histórico de versões fica neste navegador e a linha "agora" sempre compara a configuração atual com o que já foi testado.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= ÁREA 14 · AGENTES ================= -->
+  <section class="app-section" id="agentes">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow">14 · Agentes</span>
+          <h2>Um conselho,<br><span class="t-gold">não um palpite</span>.</h2>
+        </div>
+        <p class="lede">Cinco agentes avaliam o mesmo candle por ângulos diferentes — mercado, estratégia, previsão, validação e risco. O orquestrador recolhe os votos, o coordenador ordena a decisão e o consenso só sai com a confiança explícita. Veto de validação ou de risco sempre vence maioria.</p>
+      </div>
+      <div class="area-body">
+        <div class="app-card verdict" id="agVerdict">
+          <div>
+            <span class="k">Decisão por consenso · BTC/USDT</span>
+            <h3 id="agTitle">AGUARDAR</h3>
+            <p id="agWhy">Calculando votos dos agentes…</p>
+          </div>
+          <div class="score">
+            <b id="agScore">—</b>
+            <span id="agSide">sem lado</span>
+          </div>
+        </div>
+        <div class="card-foot" style="padding:12px 18px;border-top:1px solid rgba(255,255,255,.06)" id="agBar"></div>
+        <div class="app-card" style="margin-top:16px"><div class="card-head"><h3>Orquestrador de agentes de IA</h3><span>quem votou e por quê</span></div>
+          <div class="dy-wrap" id="agOrq"></div>
+          <div class="dy-wrap" id="agTab"></div>
+        </div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Coordenador de decisões</h3><span>do candle à execução</span></div>
+          <div class="dy-wrap" id="agCoord"></div>
+        </div>
+        <div class="rule-note" style="margin-top:14px"><b>O consenso não publica gatilho.</b> Ele resume a leitura; quem publica continua sendo o portão do WLP (chance, confirmação, regime, contenção e risco). Quando os dois discordam, o portão manda — o consenso é conselho, não ordem.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= ÁREA 15 · SISTEMA ================= -->
+  <section class="app-section" id="sistema">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow">15 · Sistema</span>
+          <h2>O operador <span class="t-gold">do operador</span>.</h2>
+        </div>
+        <p class="lede">Monitor de integridade, reconhecimento de padrões desconhecidos, análise de causa e efeito, decisão por confiança, seletor inteligente de timeframes, previsão de cenários múltiplos, detector de oportunidades emergentes e os três guardas do timing: entrada prematura, entrada atrasada e o melhor momento.</p>
+      </div>
+      <div class="area-body">
+        <div class="app-card"><div class="card-head"><h3>Monitor de integridade do sistema</h3><span>verificações ao vivo</span></div>
+          <div class="ind-grid" id="intGrid" style="margin-top:0;padding:14px"><div class="ind"><div class="lbl">Saúde</div><b>—</b><small>carregando</small></div></div>
+        </div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Reconhecimento de padrões desconhecidos</h3><span>vizinho mais próximo</span></div>
+          <div id="patBox" style="padding:14px"></div>
+        </div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Análise de causa e efeito</h3><span>o que antecedeu lucro e prejuízo</span></div>
+          <div class="dy-wrap" id="ceTab"></div>
+        </div>
+        <div class="app-card verdict" id="dcCard" style="margin-top:16px">
+          <div>
+            <span class="k">Sistema de decisão por confiança</span>
+            <h3 id="dcTitle">—</h3>
+            <p id="dcWhy">Compondo confiança…</p>
+          </div>
+          <div class="score">
+            <b id="dcScore">—</b>
+            <span id="dcSide">nível</span>
+          </div>
+        </div>
+        <div class="app-card" style="margin-top:14px"><div class="card-head"><h3>Seletor inteligente de timeframes</h3><span>pontuação por minutagem</span></div>
+          <div class="dy-wrap" id="tfTab"></div>
+        </div>
