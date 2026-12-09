@@ -755,4 +755,4 @@ function buildPlan(side, entry, atrVal, prob, mult, stopEst) {
     var cards = [
       { l: "Sinais", v: String(rows.length), s: open + " abertos · " + n + " encerrados", c: "" },
       { l: "Operei", v: String(took), s: "marcados por você", c: "" },
-      { l: "Acerto", v: n ? Math.round(win / n * 100) + "%" : "—", s: win + " ganhos · " + loss + " perdas", c: n && win / n >= 0.5 ? "up" : n ? "down" : ""
+      { l: "Acerto", v: n ? Math.round(win / n * 100) + "%" : "—", s: win + " ganhos · " + loss + " perdas", c: n && win / n >= 0.5 ? "up" : n ? "down" : "" },
