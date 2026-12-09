@@ -1,0 +1,550 @@
+      { l: "Expectância", v: n ? rStr(exp) : "—", s: "média por sinal encerrado", c: exp >= 0 ? "up" : "down" },
+      { l: "Resultado", v: n ? rStr(sum) : "—", s: "soma dos sinais no filtro", c: sum >= 0 ? "up" : "down" },
+      { l: "Meu resultado", v: usdN ? (usd >= 0 ? "+" : "−") + "US$ " + money(Math.abs(usd)) : "—", s: "só as marcadas como operei", c: usd >= 0 ? "up" : "down" },
+      { l: "Fator de lucro", v: n && gl + gw > 0 ? (pf >= 99 ? "∞" : pf.toFixed(2).replace(".", ",")) : "—", s: "ganho bruto ÷ perda bruta", c: pf >= 1 ? "up" : "down" },
+      { l: "Queda máxima", v: n ? "−" + dd.toFixed(1).replace(".", ",") + "R" : "—", s: "do pico da curva ao fundo", c: dd > 0 ? "down" : "" }
+    ];
+    grid.innerHTML = cards.map(function (c) {
+      return '<div class="ind ' + c.c + '"><div class="lbl">' + c.l + '</div><b>' + c.v + '</b><small>' + c.s + '</small></div>';
+    }).join("");
+
+    var cv = el("dyCurve");
+    if (cv) {
+      var W = Math.max(280, cv.getBoundingClientRect().width || 600), H = 110, dpr = Math.min(window.devicePixelRatio || 1, 2);
+      cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+      var cx = cv.getContext("2d"); cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.clearRect(0, 0, W, H);
+      if (curve.length > 1) {
+        var mx = Math.max.apply(null, curve.concat([0.5])), mn = Math.min.apply(null, curve.concat([-0.5]));
+        var yy = function (v) { return 10 + (H - 24) * (1 - (v - mn) / (mx - mn)); };
+        cx.strokeStyle = "rgba(255,255,255,.12)"; cx.setLineDash([3, 4]);
+        cx.beginPath(); cx.moveTo(6, yy(0)); cx.lineTo(W - 6, yy(0)); cx.stroke(); cx.setLineDash([]);
+        cx.beginPath();
+        curve.forEach(function (v, i) { var x = 6 + (W - 12) * i / (curve.length - 1); if (i) cx.lineTo(x, yy(v)); else cx.moveTo(x, yy(v)); });
+        cx.strokeStyle = eq >= 0 ? "#35e0a1" : "#ff5d73"; cx.lineWidth = 1.8; cx.stroke(); cx.lineWidth = 1;
+        cx.fillStyle = "#8a97a8"; cx.font = '500 9.5px "JetBrains Mono", monospace';
+        cx.fillText("curva em R · " + n + " sinais", 8, 10);
+      } else {
+        cx.fillStyle = "#67748a"; cx.font = '500 11px "JetBrains Mono", monospace';
+        cx.fillText("A curva aparece depois do primeiro sinal encerrado.", 10, 56);
+      }
+    }
+
+    if (!rows.length) {
+      body.innerHTML = '<div class="plan-empty">Nenhum sinal neste filtro.<br>Cada gatilho publicado entra aqui sozinho, com plano, setup e resultado.</div>';
+    } else {
+      var shownRows = rows.slice(0, 60);
+      body.innerHTML = '<table class="wf-table dy-table"><thead><tr><th>Quando</th><th>TF</th><th>Lado</th><th>Setup · prob.</th><th>Entrada</th><th>Stop</th><th>Status</th><th>R</th><th>Operei</th><th>Nota</th></tr></thead><tbody>' +
+        shownRows.map(function (x) {
+          var r = rOf(x), buy = x.dir === "long";
+          var sp = (x.sp && x.sp.length) ? x.sp.slice(0, 2).map(function (q) { return q.n + " · " + probTxt(q); }).join("<br>") : ((x.setups && x.setups.length) ? x.setups.join(" + ") : "—");
+          var d = new Date(x.t), when = ("0" + d.getDate()).slice(-2) + "/" + ("0" + (d.getMonth() + 1)).slice(-2) + " " + hhmm(x.t);
+          var tk = x.took === true ? "Operei" : x.took === false ? "Não operei" : "marcar";
+          return '<tr><td>' + when + '</td><td><b>' + (x.tf || "1m") + '</b></td><td><span class="' + (buy ? "up" : "down") + '">' + (buy ? "COMPRA" : "VENDA") + '</span></td>' +
+            '<td class="dy-set">' + sp + '</td><td>' + fmt(x.plan ? x.plan.entry : x.price) + '</td><td>' + fmt(x.stop || (x.plan && x.plan.stop) || 0) + '</td>' +
+            '<td>' + (x.bt ? feedStatus(x) : "—") + '</td>' +
+            '<td>' + (r == null ? "—" : '<span class="' + (r >= 0 ? "up" : "down") + '">' + rStr(r) + '</span>') + '</td>' +
+            '<td><button class="chip dy-b' + (x.took === true ? " on" : "") + '" data-act="took" data-id="' + x.t + '">' + tk + '</button></td>' +
+            '<td><button class="chip dy-b" data-act="note" data-id="' + x.t + '">' + (x.nota ? "✎ " + String(x.nota).replace(/[<>&"]/g, "").slice(0, 28) : "+ nota") + '</button></td></tr>';
+        }).join("") + '</tbody></table>' +
+        (rows.length > 60 ? '<div class="risk-note" style="padding:10px 18px">mostrando 60 de ' + rows.length + ' — o CSV leva todos</div>' : "");
+    }
+    var cnt = el("dyCount"); if (cnt) cnt.textContent = rows.length + " sinais";
+    Array.prototype.forEach.call(document.querySelectorAll("[data-dyf]"), function (b) { b.classList.toggle("on", b.getAttribute("data-dyf") === DI.f); });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-dytf]"), function (b) { b.classList.toggle("on", b.getAttribute("data-dytf") === DI.tf); });
+    Array.prototype.forEach.call(document.querySelectorAll("[data-dyper]"), function (b) { b.classList.toggle("on", b.getAttribute("data-dyper") === DI.per); });
+    renderPS();
+  }
+
+  /* ---------------- tela Inteligência ---------------- */
+  var IAV = { tf: "1m" };
+  function iaTag(ok) { return '<b style="color:' + (ok ? "#35e0a1" : "#ff5d73") + '">' + (ok ? "ok" : "barra") + '</b>'; }
+  function renderIA() {
+    var gate = el("iaGate");
+    if (!gate) return;
+    Array.prototype.forEach.call(document.querySelectorAll("[data-itf]"), function (b) { b.classList.toggle("on", b.getAttribute("data-itf") === IAV.tf); });
+    var st = M.T[IAV.tf], s = st && st.series, iq = st && st.iq, ids = ["iaRegGrid", "iaRegTab", "iaPesos", "iaRank", "iaFake", "iaLearn"];
+    if (!st || !s || !iq) {
+      gate.innerHTML = '<div class="plan-empty">Medindo o histórico de ' + IAV.tf + '…</div>';
+      ids.forEach(function (id) { var n = el(id); if (n) n.innerHTML = ""; });
+      return;
+    }
+    var L = aprender(), reg = iq.regime, side = iq.side, long = side === "long", b = st.snap[side];
+    var ver = el("iaVer"); if (ver) ver.textContent = iq.ok ? "gatilho liberado" : "gatilho barrado";
+    /* portão */
+    var strong = !!b.strong;
+    gate.innerHTML = '<table class="wf-table dy-table"><thead><tr><th>Condição</th><th>Agora</th><th>Exigido</th><th>Estado</th></tr></thead><tbody>' +
+      '<tr><td><b>Gatilho técnico</b></td><td>' + (strong ? "confirmado" : "não confirmado") + ' · ' + (long ? "compra" : "venda") + ' · ' + b.score + '/9</td><td>8 de 9 + estrutura + ADX</td><td>' + iaTag(strong) + '</td></tr>' +
+      '<tr><td><b>Chance da operação</b></td><td>' + (iq.p == null ? "amostra insuficiente" : pctI(iq.p) + "%") + '</td><td>' + pctI(iq.minP) + '% a 100%</td><td>' + iaTag(iq.p != null && iq.p >= iq.minP) + '</td></tr>' +
+      '<tr><td><b>Confirmação adaptativa</b></td><td>' + (iq.conf == null ? "—" : pctI(iq.conf) + "%") + '</td><td>' + pctI(IA.minConf) + '% a 100%</td><td>' + iaTag(iq.conf != null && iq.conf >= IA.minConf) + '</td></tr>' +
+      '<tr><td><b>Regime</b></td><td>' + reg.nome + '</td><td>a favor do lado</td><td>' + iaTag(iq.reg.fit) + '</td></tr>' +
+      '<tr><td><b>Falso rompimento</b></td><td>' + (iq.fake.fake ? iq.fake.why : "nenhum") + '</td><td>nenhum</td><td>' + iaTag(!iq.fake.fake) + '</td></tr>' +
+      '</tbody></table>' + (iq.why ? '<div class="plan-empty">Barrado por: ' + iq.why + '.</div>' : '');
+    /* regime */
+    var rn = el("iaRegNome"); if (rn) rn.textContent = reg.nome + " · " + IAV.tf;
+    var gr = el("iaRegGrid");
+    if (gr) gr.innerHTML = [["Regime", reg.nome, ""], ["Força de tendência", reg.trend + "/100", ""], ["Eficiência", (reg.er * 100).toFixed(0) + "%", "deslocamento ÷ caminho"],
+      ["ADX", (reg.adx || 0).toFixed(1).replace(".", ","), ""], ["Largura Bollinger", reg.bw.toFixed(2).replace(".", ",") + "×", "contra a média"], ["Volatilidade", reg.vr.toFixed(2).replace(".", ",") + "×", "ATR contra a média"]]
+      .map(function (c) { return '<div class="ind"><div class="lbl">' + c[0] + '</div><b>' + c[1] + '</b><small>' + c[2] + '</small></div>'; }).join("");
+    var rt = el("iaRegTab"), rows = [];
+    Object.keys(IA_REG).forEach(function (cod) {
+      var l = s.psReg && s.psReg[cod + "|long"], sh = s.psReg && s.psReg[cod + "|short"];
+      if (!l && !sh) return;
+      rows.push('<tr><td><b>' + IA_REG[cod] + (cod === reg.cod ? " (agora)" : "") + '</b></td><td>' + (l && l.n ? pctI(l.w / l.n) + "% <small>n=" + l.n + "</small>" : "—") + '</td><td>' + (sh && sh.n ? pctI(sh.w / sh.n) + "% <small>n=" + sh.n + "</small>" : "—") + '</td></tr>');
+    });
+    if (rt) rt.innerHTML = '<table class="wf-table dy-table"><thead><tr><th>Regime</th><th>Compra: alvo 1 antes do stop</th><th>Venda: alvo 1 antes do stop</th></tr></thead><tbody>' + rows.join("") + '</tbody></table>';
+    /* pesos */
+    var fw = s.fw, pn = el("iaPesoN"), pe = el("iaPesos");
+    if (pn) pn.textContent = fw ? fw.n + " casos medidos" : "—";
+    if (pe) pe.innerHTML = !fw ? '<div class="plan-empty">Medindo pesos…</div>' :
+      '<table class="wf-table dy-table"><thead><tr><th>Checagem</th><th>Peso</th><th>Efeito no acerto</th><th>Agora</th></tr></thead><tbody>' +
+      IA_FLAGS.map(function (nm, f) {
+        var lf = fw.lift[f];
+        return '<tr><td><b>' + nm + '</b></td><td>' + fw.w[f].toFixed(2).replace(".", ",") + '×</td><td>' + (lf == null ? "<small>fixo</small>" : '<span style="color:' + (lf >= 0 ? "#35e0a1" : "#ff5d73") + '">' + (lf >= 0 ? "+" : "") + (lf * 100).toFixed(1).replace(".", ",") + ' pts</span>') + '</td><td>' + (b.flags[f] ? "sim" : "não") + '</td></tr>';
+      }).join("") + '</tbody></table>';
+    /* ranking */
+    var ps = s.ps || {}, rk = [];
+    Object.keys(ps).forEach(function (k) {
+      var q = ps[k]; if (q.N < PS_MIN) return;
+      var pr = k.split("|"), c = pSetup(s, pr[0], pr[1], reg.cod, L);
+      rk.push({ k: k, nome: pr[0], lado: pr[1], q: q, c: c, sc: c ? c.p : 0 });
+    });
+    rk.sort(function (a, c) { var A = a.q.status === "reprovado" ? 1 : 0, B = c.q.status === "reprovado" ? 1 : 0; return A !== B ? A - B : c.sc - a.sc; });
+    var rkn = el("iaRankN"); if (rkn) rkn.textContent = rk.length + " setups";
+    var rb = el("iaRank");
+    if (rb) rb.innerHTML = !rk.length ? '<div class="plan-empty">Sem setups com amostra mínima neste histórico.</div>' :
+      '<table class="wf-table dy-table"><thead><tr><th>#</th><th>Setup</th><th>Lado</th><th>Amostra</th><th>Chance calibrada</th><th>Expectância</th><th>Status</th><th>Seus sinais</th></tr></thead><tbody>' +
+      rk.slice(0, 25).map(function (r, i) {
+        var lv = L.setups[r.k];
+        return '<tr><td>' + (i + 1) + '</td><td><b>' + r.nome + '</b></td><td>' + (r.lado === "long" ? "compra" : "venda") + '</td><td>' + r.q.N + '</td><td>' + (r.c ? pctI(r.c.p) + "%" : "<small>barrado</small>") + '</td><td><span style="color:' + (r.q.e >= 0 ? "#35e0a1" : "#ff5d73") + '">' + rStr(r.q.e) + '</span></td><td>' + (r.q.status === "amostra" ? "sem amostra" : r.q.status) + '</td><td>' + (lv ? lv.n + " · " + pctI(lv.w / lv.n) + "%" : "—") + '</td></tr>';
+      }).join("") + '</tbody></table>';
+    /* falsos rompimentos */
+    var fb = el("iaFake"), fn = el("iaFakeN"), i0 = s.n - 1, fl = falsoRompeIA(s, i0, true), fs = falsoRompeIA(s, i0, false);
+    if (fn) fn.textContent = "barrados na sessão: " + IA.blk.fake;
+    if (fb) fb.innerHTML = '<table class="wf-table dy-table"><thead><tr><th>Lado</th><th>Estado agora</th></tr></thead><tbody>' +
+      '<tr><td><b>Compra</b></td><td>' + (fl.fake ? '<span style="color:#ff5d73">' + fl.why + '</span>' : "sem falso rompimento") + '</td></tr>' +
+      '<tr><td><b>Venda</b></td><td>' + (fs.fake ? '<span style="color:#ff5d73">' + fs.why + '</span>' : "sem falso rompimento") + '</td></tr></tbody></table>' +
+      '<div class="plan-empty">Regras: pavio que rompe e fecha de volta; rompimento dos últimos 3 candles que não se sustentou; rompimento com corpo menor que 45% do candle ou volume abaixo da média.<br>Barrados na sessão: regime ' + IA.blk.regime + ' · falso rompimento ' + IA.blk.fake + ' · chance ' + IA.blk.prob + ' · confirmação ' + IA.blk.conf + '.</div>';
+    /* aprendizado */
+    var ln = el("iaLearnN"), lb = el("iaLearn");
+    if (ln) ln.textContent = L.n + " gatilhos fechados";
+    var lr = [];
+    Object.keys(L.regs).forEach(function (cod) { var g = L.regs[cod]; lr.push('<tr><td><b>Regime: ' + (IA_REG[cod] || cod) + '</b></td><td>' + g.n + '</td><td>' + pctI(g.w / g.n) + '%</td><td>' + rStr(g.r / g.n) + '</td></tr>'); });
+    Object.keys(L.setups).forEach(function (k) { var g = L.setups[k], pr = k.split("|"); lr.push('<tr><td><b>' + pr[0] + '</b> · ' + (pr[1] === "long" ? "compra" : "venda") + '</td><td>' + g.n + '</td><td>' + pctI(g.w / g.n) + '%</td><td>' + rStr(g.r / g.n) + '</td></tr>'); });
+    if (lb) lb.innerHTML = '<div class="plan-empty">' + (L.n ? "Acerto geral " + pctI(L.w / L.n) + "% · " + rStr(L.r / L.n) + " por gatilho · últimos " + L.recent.n + ": " + (L.recent.n ? pctI(L.recent.w / L.recent.n) + "%" : "—") + " · mínimo em vigor " + pctI(iaMinP(L)) + "%." : "Ainda sem gatilhos fechados. Cada resultado do diário passa a pesar na chance dos próximos.") + '</div>' +
+      (lr.length ? '<table class="wf-table dy-table"><thead><tr><th>Grupo</th><th>Fechados</th><th>Acerto</th><th>R médio</th></tr></thead><tbody>' + lr.join("") + '</tbody></table>' : "");
+  }
+  (function wireIA() {
+    var sec = el("inteligencia");
+    if (!sec) return;
+    sec.addEventListener("click", function (e) {
+      var b = e.target && e.target.closest ? e.target.closest("[data-itf]") : null;
+      if (!b) return;
+      IAV.tf = b.getAttribute("data-itf");
+      renderIA();
+    });
+  })();
+
+  function renderPS() {
+    var box = el("psBody");
+    if (!box) return;
+    var st = M.T[DI.ptf], ps = st && st.series && st.series.ps;
+    Array.prototype.forEach.call(document.querySelectorAll("[data-ptf]"), function (b) { b.classList.toggle("on", b.getAttribute("data-ptf") === DI.ptf); });
+    if (!ps) { box.innerHTML = '<div class="plan-empty">Medindo o histórico de ' + DI.ptf + '…</div>'; return; }
+    /* o que aconteceu de verdade nos sinais publicados, por setup */
+    var real = {};
+    M.feed.forEach(function (x) {
+      if (x.test || !x.done || rOf(x) == null) return;
+      (x.setups || []).forEach(function (nm) {
+        var k = psKey(nm, x.dir), o = real[k] || (real[k] = { n: 0, w: 0, r: 0 });
+        var r = rOf(x); o.n++; o.r += r; if (r > 0) o.w++;
+      });
+    });
+    var order = { validado: 0, inconclusivo: 1, amostra: 2, reprovado: 3 };
+    var keys = Object.keys(ps).filter(function (k) { return ps[k].N >= 5; }).sort(function (a, b) {
+      var A = ps[a], B = ps[b];
+      if (order[A.status] !== order[B.status]) return order[A.status] - order[B.status];
+      return B.e - A.e;
+    });
+    if (!keys.length) { box.innerHTML = '<div class="plan-empty">Sem setups com amostra mínima neste histórico.</div>'; return; }
+    box.innerHTML = '<table class="wf-table dy-table"><thead><tr><th>Setup</th><th>Lado</th><th>Amostra</th><th>Chance do alvo 1</th><th>Expectância</th><th>Treino / validação</th><th>Status</th><th>Seus sinais</th></tr></thead><tbody>' +
+      keys.map(function (k) {
+        var x = ps[k], parts = k.split("|"), rl = real[k];
+        var enough = x.N >= PS_MIN;
+        var cls = x.status === "validado" ? "up" : x.status === "reprovado" ? "down" : "";
+        return '<tr><td><b>' + parts[0] + '</b></td><td>' + (parts[1] === "long" ? "compra" : "venda") + '</td><td>' + x.N + '</td>' +
+          '<td>' + (enough ? pctI(x.p) + '% <small>IC ' + pctI(x.lo) + '–' + pctI(x.hi) + '%</small>' : '<small>amostra insuficiente</small>') + '</td>' +
+          '<td>' + (enough ? '<span class="' + (x.e >= 0 ? "up" : "down") + '">' + rStr(x.e) + '</span>' : '—') + '</td>' +
+          '<td>' + (enough ? rStr(x.eT) + ' / ' + rStr(x.eV) : '—') + '</td>' +
+          '<td><span class="' + cls + '">' + (x.status === "amostra" ? "sem amostra" : x.status) + '</span></td>' +
+          '<td>' + (rl ? rl.n + ' · ' + Math.round(rl.w / rl.n * 100) + '% · ' + rStr(rl.r / rl.n) : '—') + '</td></tr>';
+      }).join("") + '</tbody></table>';
+    var sd = el("psSide"); if (sd) sd.textContent = DI.ptf + " · " + keys.length + " setups";
+  }
+
+  function diaryCSV() {
+    var head = ["data", "hora", "tf", "lado", "setups", "entrada", "stop", "alvo1", "alvo2", "alvo3", "risco_usd", "status", "resultado_R", "operei", "nota"];
+    var lines = [head.join(";")];
+    M.feed.filter(function (x) { return !x.test; }).forEach(function (x) {
+      var d = new Date(x.t), p = x.plan || {}, r = rOf(x);
+      var t = p.targets || [];
+      lines.push([d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2), hhmm(x.t), x.tf, x.dir === "long" ? "compra" : "venda",
+        (x.setups || []).join(" + "), (p.entry || x.price || 0).toFixed(2).replace(".", ","), (p.stop || 0).toFixed(2).replace(".", ","),
+        t[0] ? t[0].toFixed(2).replace(".", ",") : "", t[1] ? t[1].toFixed(2).replace(".", ",") : "", t[2] ? t[2].toFixed(2).replace(".", ",") : "",
+        p.riskUSD ? p.riskUSD.toFixed(2).replace(".", ",") : "", x.bt ? feedStatus(x) : "", r == null ? "" : String(r).replace(".", ","),
+        x.took === true ? "sim" : x.took === false ? "não" : "", String(x.nota || "").replace(/[;\r\n]/g, " ")].join(";"));
+    });
+    var blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = "diario-WLP.csv";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000);
+  }
+
+  (function wireDiary() {
+    var sec = el("diario");
+    if (!sec) return;
+    sec.addEventListener("click", function (e) {
+      var b = e.target.closest ? e.target.closest("button") : null;
+      if (!b) return;
+      var f = b.getAttribute("data-dyf"), tf = b.getAttribute("data-dytf"), per = b.getAttribute("data-dyper"), pt = b.getAttribute("data-ptf");
+      if (f) { DI.f = f; renderDiary(); return; }
+      if (tf) { DI.tf = tf; renderDiary(); return; }
+      if (per) { DI.per = per; renderDiary(); return; }
+      if (pt) { DI.ptf = pt; renderPS(); return; }
+      var act = b.getAttribute("data-act"), id = +b.getAttribute("data-id");
+      if (act) {
+        var it = null;
+        for (var q = 0; q < M.feed.length; q++) if (M.feed[q].t === id) { it = M.feed[q]; break; }
+        if (!it) return;
+        if (act === "took") it.took = it.took === true ? false : it.took === false ? null : true;
+        if (act === "note") {
+          var v = window.prompt("Nota deste sinal (o que você viu, por que operou ou não):", it.nota || "");
+          if (v === null) return;
+          it.nota = String(v).slice(0, 140);
+        }
+        saveFeed(); renderDiary(); return;
+      }
+      if (b.id === "dyCsv") diaryCSV();
+      if (b.id === "dyClear") {
+        if (window.confirm("Apagar todo o diário? Isso não pode ser desfeito.")) {
+          M.feed = []; saveFeed(); renderFeed(); renderDiary(); renderQuality(); renderRisk();
+        }
+      }
+    });
+  })();
+
+  /* ---------------- som e notificação ---------------- */
+  var audioCtx = null;
+  function beep(dir) {
+    if (!prefs.sound) return;
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      audioCtx = audioCtx || new Ctx();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      var t0 = audioCtx.currentTime;
+      var freq = dir === "short" ? [640, 430] : [520, 790];
+      freq.forEach(function (f, i) {
+        var osc = audioCtx.createOscillator(), g = audioCtx.createGain();
+        osc.type = "sine"; osc.frequency.value = f;
+        var at = t0 + i * 0.16;
+        g.gain.setValueAtTime(0.0001, at);
+        g.gain.exponentialRampToValueAtTime(0.16, at + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + 0.15);
+        osc.connect(g); g.connect(audioCtx.destination);
+        osc.start(at); osc.stop(at + 0.17);
+      });
+    } catch (e) {}
+  }
+  function notify(entry) {
+    if (!prefs.notify || typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    try {
+      new Notification(entry.dir === "long" ? "WLP · Compra forte" : "WLP · Venda forte", {
+        body: SYMBOL + " @ " + fmt(entry.price) + " · stop " + fmt(entry.plan.stop) +
+          " · alvos " + entry.plan.targets.map(fmt).join(" / ") +
+          (entry.setups && entry.setups.length ? " · " + entry.setups[0] : "")
+      });
+    } catch (e) {}
+  }
+
+  function pushTrigger(tf, side, score, plan, isTest) {
+    var st = M.T[tf] || {};
+    var entry = {
+      tf: tf,
+      dir: side,
+      t: Date.now(),
+      price: (st.snap && st.snap.price) || M.price || 0,
+      score: score,
+      test: !!isTest,
+      plan: plan,
+      flow: OF.ready ? { delta: OF.delta, cvd: OF.cvd, imb: OF.imb } : null,
+      setups: ((st.snap && st.snap[side] && st.snap[side].setups) || []).map(function (x) { return x.n; }).slice(0, 3),
+      took: null,
+      nota: ""
+    };
+    var chx = tfChance(tf); entry.chance = plan && plan.prob ? plan.prob.t1 : (chx ? chx.p : null);
+    if (!isTest && st.iq && st.iq.p != null) {
+      entry.chance = st.iq.p; entry.pc = st.iq.p; entry.cf = st.iq.conf;
+      entry.rg = st.iq.regime ? st.iq.regime.cod : null;
+    }
+    entry.sp = setupProbsFor(st.series, entry.setups, side);
+    var bd = M.data[tf];
+    if (!isTest && bd && bd.length) { entry.bt = bd[bd.length - 1].t; entry.stop = plan.stop; entry.state = 0; entry.done = ""; }
+    M.feed.unshift(entry);
+    M.feed = M.feed.slice(0, 400);
+    M.planTf = tf;
+    if (!isTest) {
+      if (!M.T[tf]) M.T[tf] = { lock: null };
+      M.T[tf].lock = side;
+      M.T[tf].plan = plan;
+      saveFeed();
+    }
+    renderFeed();
+    beep(side);
+    notify(entry);
+    renderVerdict();
+    renderPlan();
+  }
+
+  /* ---------------- render ---------------- */
+  function opTag(tf) {
+    return OPERATE[tf] ? '<span class="op">operar</span>' : '<span class="ctx">contexto</span>';
+  }
+
+  function feedStatus(it) {
+    if (it.done === "stop") return "encerrado no stop " + fmt(it.stop);
+    if (it.done === "zero") return "encerrado no zero a zero";
+    if (it.done === "alvo3") return "alvo 3 atingido · concluído";
+    if (it.done === "alvo1" || it.done === "alvo2") return "encerrado no stop móvel " + fmt(it.stop);
+    if (it.state >= 2) return "alvo 2 batido · stop móvel em " + fmt(it.stop);
+    if (it.state >= 1) return "alvo 1 batido · stop no zero " + fmt(it.stop);
+    return "aberto · stop " + fmt(it.stop || (it.plan && it.plan.stop));
+  }
+
+  function moveAlert(it, msg) {
+    beep(it.dir);
+    if (!prefs.notify || typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    try { new Notification("WLP · " + (it.tf || "") + " " + (it.dir === "long" ? "compra" : "venda"), { body: msg }); } catch (e) {}
+  }
+
+  /* acompanha cada gatilho aberto: leva o stop ao zero no alvo 1 e ao alvo 1 no alvo 2 */
+  function trackFeed() {
+    var changed = false;
+    M.feed.forEach(function (it) {
+      if (it.test || !it.bt || it.done || !it.plan) return;
+      var base = M.data[it.tf];
+      if (!base) return;
+      var long = it.dir === "long", p = it.plan;
+      for (var q = 0; q < base.length; q++) {
+        var b = base[q];
+        if (b.t <= it.bt) continue;
+        if (it.chk && b.t <= it.chk) continue;
+        it.chk = b.t;
+        changed = true;
+        if (long ? b.l <= it.stop : b.h >= it.stop) {
+          it.done = it.state === 0 ? "stop" : it.state === 1 ? "zero" : it.state === 2 ? "alvo2" : "stop";
+          if (it.state === 1) it.done = "zero";
+          moveAlert(it, it.state === 0 ? "Stop atingido em " + fmt(it.stop) : "Encerrado no stop móvel " + fmt(it.stop));
+          break;
+        }
+        if (it.state === 0 && (long ? b.h >= p.targets[0] : b.l <= p.targets[0])) {
+          it.state = 1; it.stop = p.entry;
+          moveAlert(it, "Alvo 1 " + fmt(p.targets[0]) + ": feche 40% e leve o stop para " + fmt(p.entry));
+        }
+        if (it.state === 1 && (long ? b.h >= p.targets[1] : b.l <= p.targets[1])) {
+          it.state = 2; it.stop = p.targets[0];
+          moveAlert(it, "Alvo 2 " + fmt(p.targets[1]) + ": feche 30% e leve o stop para " + fmt(p.targets[0]));
+        }
+        if (it.state === 2 && (long ? b.h >= p.targets[2] : b.l <= p.targets[2])) {
+          it.state = 3; it.done = "alvo3";
+          moveAlert(it, "Alvo 3 " + fmt(p.targets[2]) + ": feche o restante");
+          break;
+        }
+      }
+    });
+    if (changed) { saveFeed(); renderFeed(); renderQuality(); renderRisk(); if (shown("diario")) renderDiary(); if (shown("inteligencia")) renderIA(); }
+  }
+
+  function renderFeed() { renderFeedBase(); renderTrigger(); }
+  function renderFeedBase() {
+    var box = el("feed");
+    if (!box) return;
+    var count = el("feedCount");
+    if (count) count.textContent = String(M.feed.filter(function (x) { return !x.test; }).length);
+    if (!M.feed.length) {
+      box.innerHTML = '<div class="feed-empty">Nenhum gatilho registrado.<br>Só 1m e 5m publicam gatilho. 15m, 30m e 1h rodam como contexto.</div>';
+      return;
+    }
+    box.innerHTML = M.feed.slice(0, 14).map(function (it) {
+      var cls = it.test ? "test" : it.dir === "long" ? "buy" : "sell";
+      var label = it.test ? "TESTE" : it.dir === "long" ? "COMPRA FORTE" : "VENDA FORTE";
+      var p = it.plan || {};
+      var line = p.stop
+        ? '<div class="meta"><span>stop ' + fmt(p.stop) + '</span><span>alvos ' +
+          (p.targets || []).map(fmt).join(" · ") + '</span></div>'
+        : "";
+      var flow = it.flow
+        ? '<div class="meta"><span>delta ' + btc(it.flow.delta) + '</span><span>cvd ' + btc(it.flow.cvd) + '</span><span>livro ' +
+          (it.flow.imb == null ? "—" : Math.round(it.flow.imb * 100) + "% compra") + '</span></div>'
+        : "";
+      return '<div class="trg ' + cls + '">' +
+        '<div class="top"><span class="tfv">' + (it.tf || "1m") + '</span>' +
+        '<span class="dir">' + label + '</span>' + opTag(it.tf || "1m") + '</div>' +
+        '<div class="meta"><span class="px">$' + fmt(it.price) + '</span><span>' + hhmm(it.t) + '</span><span>' +
+        (it.chance != null ? Math.round(it.chance * 100) + "%" : "") + '</span><span>' + (it.test ? "simulação" : "candle fechado") + '</span></div>' +
+        line + flow +
+        (it.pc != null ? '<div class="meta"><span>chance ' + Math.round(it.pc * 100) + '%</span><span>confirmação ' + (it.cf != null ? Math.round(it.cf * 100) + '%' : "—") + '</span><span>' + (IA_REG[it.rg] || "") + '</span></div>' : "") +
+        (it.setups && it.setups.length ? '<div class="meta"><span>' + it.setups.join(" + ") + '</span></div>' : "") +
+        (it.sp && it.sp.length ? '<div class="meta"><span>chance histórica: ' + it.sp.slice(0, 2).map(function (q) { return q.n + " " + probTxt(q); }).join(" · ") + '</span></div>' : "") +
+        (it.bt && !it.test ? '<div class="meta"><span>' + feedStatus(it) + '</span></div>' : "") + '</div>';
+    }).join("");
+  }
+
+  function bestSetup() {
+    var pick = null;
+    for (var i = 0; i < TFS.length; i++) {
+      var tf = TFS[i], st = M.T[tf];
+      if (!st || !st.snap || !st.best) continue;
+      var c = {
+        tf: tf, side: st.best.side, score: st.best.score,
+        strong: st.best.strong, snap: st.snap, op: !!OPERATE[tf]
+      };
+      if (!pick) { pick = c; continue; }
+      if (c.strong !== pick.strong) { if (c.strong) pick = c; continue; }
+      if (c.score !== pick.score) { if (c.score > pick.score) pick = c; continue; }
+      if (c.op && !pick.op) pick = c;
+    }
+    return pick;
+  }
+
+  function renderVerdict() {
+    var pick = bestSetup(), card = el("verdictCard");
+    renderTrigger();
+    if (!pick || !card) return;
+    var title = el("verdictTitle"), why = el("verdictWhy");
+    var score = el("verdictScore"), side = el("verdictSide");
+    card.classList.remove("buy", "sell");
+    var ch = tfChance(pick.tf);
+    var iqp = M.T[pick.tf] && M.T[pick.tf].iq;
+    score.textContent = iqp && iqp.p != null ? pctI(iqp.p) + "%" : chTxt(ch);
+    var buy = pick.side === "long", lado = buy ? "compradora" : "vendedora";
+    var viés = (buy ? "viés comprador" : "viés vendedor") + " · " + pick.tf;
+    var base = ch ? " Chance histórica de " + chTxt(ch) + (ch.src === "base" ? " (taxa-base, sem setup ativo)." : " no alvo 1.") : "";
+
+    if (pick.strong && OPERATE[pick.tf] && iqp && !iqp.ok) {
+      title.textContent = "Aguardando confirmação";
+      why.textContent = "Gatilho técnico fechado em " + pick.tf + ", mas o WLP barrou: " + iqp.why + ".";
+      side.textContent = "chance · " + (buy ? "viés comprador" : "viés vendedor") + " · " + pick.tf;
+      return;
+    }
+    if (pick.strong && OPERATE[pick.tf]) {
+      card.classList.add(buy ? "buy" : "sell");
+      title.textContent = (buy ? "Compra confirmada" : "Venda confirmada") + " · " + pick.tf;
+      why.textContent = "Leitura " + lado + " em " + pick.tf + " com gatilho publicado." + base;
+      side.textContent = "chance de acerto · " + pick.tf;
+      return;
+    }
+    if (pick.strong) {
+      title.textContent = pick.tf + " " + (buy ? "comprador" : "vendedor") + " — contexto";
+      why.textContent = "Leitura de apoio: " + pick.tf + " não publica gatilho, só orienta a direção de 1m e 5m." + base;
+      side.textContent = "chance · " + viés;
+      return;
+    }
+    title.textContent = "Aguardando confirmação";
+    var bloqueio = pick.snap.range ? " Mercado lateral: gatilho barrado."
+      : (pick.snap[pick.side] && pick.snap[pick.side].falso) ? " Rompimento falso: lado vetado."
+      : (pick.snap[pick.side] && pick.snap[pick.side].exausto) ? " Exaustão: lado vetado." : "";
+    why.textContent = "Melhor leitura agora: " + pick.tf + " " + lado + "." + base + bloqueio;
+    side.textContent = "chance · " + viés;
+  }
+
+  /* ---------------- gatilho no topo da operação: lado, entrada, stop e alvo ---------------- */
+  function trgLive() {
+    var best = null;
+    ["1m", "5m"].forEach(function (tf) {
+      var st = M.T[tf];
+      if (!st || !st.snap || !st.best || !st.best.strong || !st.iq || !st.iq.ok) return;
+      var ch = tfChance(tf), p = st.iq.p != null ? st.iq.p : (ch ? ch.p : 0);
+      if (!best || p > best.p) best = { tf: tf, st: st, side: st.best.side, p: p, ch: ch };
+    });
+    return best;
+  }
+  function renderTrigger() {
+    var card = el("trgCard");
+    if (!card) return;
+    var dirEl = el("trgDir"), tfEl = el("trgTf"), pctEl = el("trgPct"), nums = el("trgNums"), note = el("trgNote");
+    card.classList.remove("buy", "sell", "wait");
+    var live = trgLive(), open = null;
+    if (!live) {
+      var now = Date.now();
+      for (var i = 0; i < M.feed.length; i++) {
+        var x = M.feed[i];
+        if (!x.test && x.plan && !x.done && x.bt && now - x.t < 3 * 3600000) { open = x; break; }
+      }
+    }
+    var side, tf, entry, stop, alvo, chance, status = "";
+    if (live) {
+      var st = live.st, sn = st.snap;
+      var pl = buildPlan(live.side, sn.price, sn.atr, probsFrom(st.stats), st.mult, estruturaStop(st.series, live.side, sn.price, sn.atr));
+      var pr = probsFrom(st.stats);
+      side = live.side; tf = live.tf; entry = pl.entry; stop = pl.stop; alvo = pl.targets[0];
+      chance = st.iq && st.iq.p != null ? st.iq.p : (pr ? pr.t1 : (live.ch ? live.ch.p : null));
+      var rg = riskGate(Date.now()), fg = flowGate(side);
+      if (!rg.ok) status = "Bloqueado: " + rg.why;
+      else if (!fg.ok) status = "Bloqueado pelo fluxo: " + (fg.why || "delta contra o lado");
+      else status = "Gatilho forte no candle fechado de " + tf + ".";
+    } else if (open) {
+      side = open.dir; tf = open.tf; entry = open.price; stop = open.stop || open.plan.stop; alvo = open.plan.targets[0];
+      var pp = open.plan.prob; chance = pp ? pp.t1 : (open.chance != null ? open.chance : null);
+      status = "Gatilho aberto desde " + hhmm(open.t) + " · " + feedStatus(open) + ".";
+    }
+    if (!side) {
+      card.classList.add("wait");
+      dirEl.textContent = "AGUARDAR";
+      var pick = bestSetup();
+      tfEl.textContent = pick ? pick.tf + " " + (pick.side === "long" ? "▲" : "▼") : "—";
+      var ch2 = pick ? tfChance(pick.tf) : null, top = iaTop();
+      pctEl.textContent = top && top.iq.p != null ? pctI(top.iq.p) + "%" : chTxt(ch2);
+      nums.innerHTML = "";
+      note.textContent = pick ? "Sem gatilho em 1m ou 5m. Stop e alvo aparecem só quando a compra ou a venda é confirmada com chance e confirmação de 70% a 100%." + (top && top.iq.why ? " Agora: " + top.iq.why + "." : "") : "Carregando o feed da Binance…";
+      renderIaStrip(top);
+      return;
+    }
+    var buy = side === "long";
+    card.classList.add(buy ? "buy" : "sell");
+    dirEl.textContent = buy ? "COMPRA" : "VENDA";
+    tfEl.textContent = tf + " · " + SYMBOL;
+    pctEl.textContent = chance == null ? "—" : Math.round(chance * 100) + "%";
+    var dp = function (v) { return pct(((v - entry) / entry) * 100); };
+    nums.innerHTML =
+      '<div class="n"><span>Entrada</span><b>$' + fmt(entry) + '</b></div>' +
+      '<div class="n stop"><span>Stop</span><b>$' + fmt(stop) + '</b><i>' + dp(stop) + '</i></div>' +
+      '<div class="n alvo"><span>Alvo</span><b>$' + fmt(alvo) + '</b><i>' + dp(alvo) + '</i></div>';
+    note.textContent = status + " Chance do alvo antes do stop: " + (chance == null ? "amostra insuficiente" : Math.round(chance * 100) + "% (histórico calibrado)") + ".";
+    renderIaStrip(live ? { tf: live.tf, st: live.st, iq: live.st.iq } : null);
+  }
+  function renderIaStrip(top) {
+    var n = el("trgIq");
+    if (!n) return;
+    if (!top || !top.iq) { n.textContent = ""; return; }
+    var q = top.iq;
+    n.textContent = "Inteligência " + top.tf + ": chance " + (q.p == null ? "—" : pctI(q.p) + "%") + " · confirmação " + (q.conf == null ? "—" : pctI(q.conf) + "%") +
+      " · regime " + (q.regime ? q.regime.nome : "—") + " · exigido " + pctI(q.minP) + "% a 100%.";
+  }
+
+  function renderConf() {
+    var s = M.snap, body = el("confBody");
+    if (!s || !body) return;
+    var rows = [
+      ["Tendência " + M.sel, "EMA 21 × EMA 55", "EMA21 " + fmt(s.ema21) + " · EMA55 " + fmt(s.ema55)],
+      ["Estrutura", "rompimento de 20 candles", "máx " + fmt(s.prevHigh) + " · mín " + fmt(s.prevLow)],
+      ["Momentum", "MACD 12/26/9", "hist " + (s.macdHist >= 0 ? "+" : "") + s.macdHist.toFixed(1)],
+      ["RSI 14", "força sem exaustão contra", "RSI " + s.rsi.toFixed(1)],
+      ["Volume", "acima de " + String(TF_CFG[M.sel].vol).replace(".", ",") + "× a média(20)", s.volX.toFixed(2) + "× média"],
+      ["ADX 14", "força mínima de " + TF_CFG[M.sel].adx, "ADX " + s.adx.toFixed(1) + " · tendência " + s.regime.trend + "/100" + (s.range ? " · lateral" : "")],
+      ["Filtro " + TF_HIGHER[M.sel][0], "minutagem acima", TF_HIGHER[M.sel][0] + " em " + (s.htfUp ? "alta" : "baixa")],
+      ["Filtro " + TF_HIGHER[M.sel][1], "minutagem maior", TF_HIGHER[M.sel][1] + " em " + (s.htf4Up ? "alta" : "baixa")],
+      ["Setup de preço", "Fibonacci, SMC, EMA 8/17, divergência, price action…",
+        (s.long.setups.length ? "C: " + s.long.setups.map(function (x) { return x.n; }).slice(0, 2).join(" + ") : "") +
+        (s.long.setups.length && s.short.setups.length ? " · " : "") +
+        (s.short.setups.length ? "V: " + s.short.setups.map(function (x) { return x.n; }).slice(0, 2).join(" + ") : "") ||
