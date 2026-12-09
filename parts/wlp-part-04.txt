@@ -1,0 +1,758 @@
+    if (pd.b === 'neutral' || ((pd.b === 'up') !== long)) continue;
+    var st = pw[pd.n + '|' + (long ? 'long' : 'short')];
+    if (!st || !st.ok) continue;
+    if (st.lift > 0) pos = true; else neg = true;
+  }
+  return { pos: pos, neg: neg };
+}
+
+/* ===== filtros que barram o gatilho: mercado lateral, exaustão e rompimento falso ===== */
+/* regime de mercado: tendência × lateralização com cinco medidas independentes */
+function regimeOf(s, i) {
+  var out = { range: false, trend: 0, er: 0, slope: 0, bw: 1, adx: 0, width: 0 };
+  if (!s || i < 60) return out;
+  var a = s.a[i] || 0;
+  if (!(a > 0)) return out;
+  var hi = -Infinity, lo = Infinity, k;
+  for (k = i - 19; k <= i; k++) { if (s.highs[k] > hi) hi = s.highs[k]; if (s.lows[k] < lo) lo = s.lows[k]; }
+  out.width = (hi - lo) / a;
+  out.adx = s.adx[i] || 0;
+  /* eficiência de Kaufman: quanto do caminho andado virou deslocamento real */
+  var net = Math.abs(s.closes[i] - s.closes[i - 20]), path = 0;
+  for (k = i - 19; k <= i; k++) path += Math.abs(s.closes[k] - s.closes[k - 1]);
+  out.er = path > 0 ? net / path : 0;
+  /* inclinação da EMA 21 em ATR por candle: mede direção, não volatilidade */
+  out.slope = (s.e21[i] - s.e21[Math.max(0, i - 10)]) / (a * 10);
+  /* largura de Bollinger contra a média dela mesma em 100 candles */
+  var bw = s.bu[i] > 0 ? (s.bu[i] - s.bl[i]) / s.closes[i] : 0, sum = 0, n2 = 0;
+  for (k = Math.max(0, i - 100); k <= i; k++) if (s.bu[k] > 0) { sum += (s.bu[k] - s.bl[k]) / s.closes[k]; n2++; }
+  var bwm = n2 ? sum / n2 : bw;
+  out.bw = bwm > 0 ? bw / bwm : 1;
+  /* estrutura: topos e fundos das duas últimas pernadas */
+  var h1 = -Infinity, h2 = -Infinity, l1 = Infinity, l2 = Infinity, hh = 0;
+  for (k = i - 19; k <= i - 10; k++) { if (s.highs[k] > h1) h1 = s.highs[k]; if (s.lows[k] < l1) l1 = s.lows[k]; }
+  for (k = i - 9; k <= i; k++) { if (s.highs[k] > h2) h2 = s.highs[k]; if (s.lows[k] < l2) l2 = s.lows[k]; }
+  if (h2 > h1 && l2 > l1) hh = 1; else if (h2 < h1 && l2 < l1) hh = -1;
+  var sl = Math.abs(out.slope), trend = 0;
+  trend += Math.min(30, out.adx * 0.7);
+  trend += Math.min(30, out.er * 55);
+  trend += Math.min(25, sl * 100);
+  if (hh !== 0) trend += 15;
+  if (out.adx >= (s.adx[Math.max(0, i - 5)] || 0)) trend += 5;
+  out.trend = Math.round(Math.min(100, trend));
+  /* lateral = quatro das cinco medidas apontando consolidação.
+     Calibrado em candles reais de BTC: ~23–27% do tempo no 1m/5m, contra 3% da regra antiga. */
+  var weak = (out.adx < 20 ? 1 : 0) + (out.er < 0.22 ? 1 : 0) + (out.width < 4.0 ? 1 : 0) +
+             (sl < 0.09 ? 1 : 0) + (out.bw < 0.85 ? 1 : 0);
+  out.weak = weak;
+  out.range = weak >= 4;
+  return out;
+}
+function isRange(s, i) { return regimeOf(s, i).range; }
+function exausto(s, i, long) {
+  var k = s.c15[i];
+  if (!k) return false;
+  var avg = s.av[i];
+  if (!(avg > 0)) return false;
+  var rng = k.h - k.l;
+  if (rng <= 0) return false;
+  var body = Math.abs(k.c - k.o);
+  if (k.v < 2.4 * avg || body >= rng * 0.5) return false;
+  var q, hi, lo;
+  if (long) {
+    hi = -Infinity;
+    for (q = i - 20; q < i; q++) if (s.highs[q] > hi) hi = s.highs[q];
+    return k.h >= hi && (k.c - k.l) < rng * 0.55;
+  }
+  lo = Infinity;
+  for (q = i - 20; q < i; q++) if (s.lows[q] < lo) lo = s.lows[q];
+  return k.l <= lo && (k.h - k.c) < rng * 0.55;
+}
+function falsoRompe(s, i, long) {
+  if (!s || i < 22) return false;
+  var k = s.c15[i], hi = -Infinity, lo = Infinity;
+  for (var q = i - 20; q < i; q++) { if (s.highs[q] > hi) hi = s.highs[q]; if (s.lows[q] < lo) lo = s.lows[q]; }
+  if (long) return k.h > hi && k.c < hi;
+  return k.l < lo && k.c > lo;
+}
+
+function evalAt(s, i, cfg) {
+    if (!s || i < 80 || i >= s.n) return null;
+    var th = cfg && cfg.th != null ? cfg.th : THRESHOLD;
+    var adxMin = (cfg && cfg.adx) || 20;
+    var price = s.closes[i];
+    var hi = -Infinity, lo = Infinity;
+    for (var k = Math.max(0, i - 20); k < i; k++) {
+      if (s.highs[k] > hi) hi = s.highs[k];
+      if (s.lows[k] < lo) lo = s.lows[k];
+    }
+    var h1 = s.htf[i];
+    var htfUp = h1 >= 0 && s.he21[h1] > s.he55[h1];
+    var htfDown = h1 >= 0 && s.he21[h1] < s.he55[h1];
+    var h2 = s.htf4[i];
+    var htf4Up = h2 >= 0 && s.he4_21[h2] > s.he4_55[h2];
+    var htf4Down = h2 >= 0 && s.he4_21[h2] < s.he4_55[h2];
+    var adxV = s.adx[i];
+    var volX = s.av[i] > 0 ? s.vols[i] / s.av[i] : 0;
+    var atrPct = price > 0 ? s.a[i] / price : 0;
+    var reg = regimeOf(s, i);
+    var rng = reg.range;
+    var SU = setupsAt(s, i);
+    var PADS = padroesEm(s.c15, s, i);
+
+    function sideOf(long) {
+      var trend = long
+        ? (s.e21[i] > s.e55[i] && price > s.e21[i])
+        : (s.e21[i] < s.e55[i] && price < s.e21[i]);
+      var structure = long ? price > hi : price < lo;
+      var momentum = long
+        ? (s.m.hist[i] > 0 && s.m.hist[i] > s.m.hist[i - 1])
+        : (s.m.hist[i] < 0 && s.m.hist[i] < s.m.hist[i - 1]);
+      var strength = long
+        ? (s.r[i] > 52 && s.r[i] >= s.r[i - 1])
+        : (s.r[i] < 48 && s.r[i] <= s.r[i - 1]);
+      var volume = volX > ((cfg && cfg.vol) || 1.4);
+      var dmi = long ? (adxV >= 20 && s.dip[i] > s.din[i]) : (adxV >= 20 && s.din[i] > s.dip[i]);
+      var htfOk = long ? htfUp : htfDown;
+      var htf4Ok = long ? htf4Up : htf4Down;
+      var fake = falsoRompe(s, i, long);
+      var exa = exausto(s, i, long);
+
+      var su = psFilter(s, long ? SU.long : SU.short, long ? "long" : "short");
+      var pcf = patConf(s, PADS, long);
+      /* nove checagens: padrão histórico entra como ajuste de ±1, nunca como décima condição */
+      var flags = [trend, structure, momentum, strength, volume, dmi, htfOk, htf4Ok, su.list.length > 0];
+      var score = 0;
+      for (var f = 0; f < flags.length; f++) if (flags[f]) score++;
+      if (pcf.neg) score--; else if (pcf.pos) score++;
+      score = Math.max(0, Math.min(CONDITIONS, score));
+      return {
+        side: long ? "long" : "short",
+        flags: flags,
+        score: score,
+        setups: su.list,
+        fib: su.fib,
+        room: su.room,
+        lateral: rng,
+        exausto: exa,
+        falso: fake,
+        regime: reg,
+        strong: score >= th && su.room && structure && htfOk && dmi && adxV >= adxMin &&
+          reg.trend >= 45 &&
+          volX > ((cfg && cfg.vol) || 1.4) &&
+          atrPct > 0.0006 && atrPct < 0.03 &&
+          (long ? s.r[i] <= 72 : s.r[i] >= 28) &&
+          !rng && !fake && !exa
+      };
+    }
+
+    return {
+      price: price,
+      open: s.c15[i].o,
+      time: s.c15[i].t,
+      atr: s.a[i],
+      rsi: s.r[i],
+      adx: adxV,
+      volX: volX,
+      macdHist: s.m.hist[i],
+      ema21: s.e21[i],
+      ema55: s.e55[i],
+      prevHigh: hi,
+      prevLow: lo,
+      htfUp: htfUp,
+      htf4Up: htf4Up,
+      range: rng,
+      regime: reg,
+      long: sideOf(true),
+      short: sideOf(false)
+    };
+  }
+
+  /* ---------------- plano ---------------- */
+  function estruturaStop(sr, side, entry, atr) {
+  if (!sr || !sr.pv || !(atr > 0)) return null;
+  var want = side === "long" ? "L" : "H", buf = 0.2 * atr;
+  for (var q = sr.pv.length - 1; q >= 0; q--) {
+    var pt = sr.pv[q];
+    if (pt.t === want && (side === "long" ? pt.p < entry : pt.p > entry)) return side === "long" ? pt.p - buf : pt.p + buf;
+  }
+  return null;
+}
+function buildPlan(side, entry, atrVal, prob, mult, stopEst) {
+  var m = mult || RISK_ATR;
+  var risk = atrVal * m;
+  if (stopEst != null) risk = Math.max(0.8 * atrVal, Math.min(Math.abs(entry - stopEst), 2.2 * atrVal));
+  var dir = side === "long" ? 1 : -1;
+  var riskUSD = CONTA.saldo * CONTA.risco / 100;
+  return {
+    side: side,
+    t: Date.now(),
+    entry: entry,
+    atr: atrVal,
+    mult: m,
+    risk: risk,riskPct: entry > 0 ? (risk / entry) * 100 : 0,
+    stop: entry - dir * risk,
+    targets: [1, 2, 3].map(function (k) { return entry + dir * risk * k; }),
+    prob: prob || null,
+    estrutural: stopEst != null,
+    riskUSD: riskUSD,
+    units: risk > 0 ? riskUSD / risk : 0
+  };
+}
+
+  /* ---------------- backtest das confirmações ---------------- */
+  function backtest(s, mult, cfg, from, to) {
+    var res = { n: 0, t1: 0, t2: 0, t3: 0, stop: 0, win: 0, rSum: 0 };
+    if (!s || s.n < 200) return res;
+    var a = from == null ? 90 : Math.max(90, from);
+    var b = to == null ? s.n - 1 : Math.min(s.n - 1, to);
+
+    for (var i = a; i < b; i++) {
+      var sig = evalAt(s, i, cfg);
+      if (!sig) continue;
+      var best = sig.long.score >= sig.short.score ? sig.long : sig.short;
+      if (!best.strong) continue;
+
+      var plan = buildPlan(best.side, sig.price, sig.atr, null, mult);
+      var long = best.side === "long";
+      var dir = long ? 1 : -1;
+      var stop = plan.stop, rem = 1, r = 0;
+      var hit1 = false, hit2 = false, hit3 = false, beforeT1 = false;
+      var limit = Math.min(s.n, i + 97);
+
+      for (var j = i + 1; j < limit; j++) {
+        var bar = s.c15[j];
+        if (long ? bar.l <= stop : bar.h >= stop) {
+          r += rem * ((stop - plan.entry) * dir) / plan.risk;
+          if (!hit1) beforeT1 = true;
+          rem = 0; break;
+        }
+        if (!hit1 && (long ? bar.h >= plan.targets[0] : bar.l <= plan.targets[0])) {
+          hit1 = true; r += 0.4; rem = 0.6; stop = plan.entry;
+        }
+        if (hit1 && !hit2 && (long ? bar.h >= plan.targets[1] : bar.l <= plan.targets[1])) {
+          hit2 = true; r += 0.6; rem = 0.3; stop = plan.targets[0];
+        }
+        if (hit2 && !hit3 && (long ? bar.h >= plan.targets[2] : bar.l <= plan.targets[2])) {
+          hit3 = true; r += 0.9; rem = 0; break;
+        }
+      }
+
+      if (rem > 0) {
+        var lastBar = s.c15[Math.min(limit, s.n) - 1];
+        r += rem * ((lastBar.c - plan.entry) * dir) / plan.risk;
+      }
+
+      res.n++;
+      if (hit1) res.t1++;
+      if (hit2) res.t2++;
+      if (hit3) res.t3++;
+      if (beforeT1) res.stop++;
+      if (r > 0) res.win++;
+      res.rSum += r;
+    }
+    return res;
+  }
+
+  function addRes(a, b) { a.n += b.n; a.t1 += b.t1; a.t2 += b.t2; a.t3 += b.t3; a.stop += b.stop; a.win += b.win; a.rSum += b.rSum; return a; }
+  function emptyRes() { return { n: 0, t1: 0, t2: 0, t3: 0, stop: 0, win: 0, rSum: 0 }; }
+  /* calibra só com o que sobrevive fora da amostra: treino nos primeiros 60%,
+     validação nos 40% finais. Stop que ganha no treino e perde na validação é sobreajuste. */
+  function calibrate(s, cfg) {
+    var to = s.n - 1, from = Math.max(90, to - 1000);
+    var mid = from + Math.floor((to - from) * 0.6);
+    var best = null;
+    for (var i = 0; i < RISK_GRID.length; i++) {
+      var m = RISK_GRID[i];
+      var tr = backtest(s, m, cfg, from, mid);
+      var va = backtest(s, m, cfg, mid, to);
+      if (tr.n < 15 || va.n < 8) continue;
+      var eT = tr.rSum / tr.n, eV = va.rSum / va.n;
+      if (!(eT > 0 && eV > 0)) continue;
+      var score = Math.min(eT, eV);
+      if (!best || score > best.score) {
+        best = { mult: m, stats: addRes(addRes(emptyRes(), tr), va), exp: (eT * tr.n + eV * va.n) / (tr.n + va.n), score: score, oos: eV };
+      }
+    }
+    if (!best) {
+      var fb = backtest(s, RISK_ATR, cfg, from, to);
+      best = { mult: RISK_ATR, stats: fb, exp: fb.n ? fb.rSum / fb.n : 0, score: 0, oos: 0, fallback: true };
+    }
+    return best;
+  }
+
+  function probsFrom(stats) {
+    if (!stats || stats.n < 12) return null;
+    return {
+      stop: stats.stop / stats.n,
+      t1: stats.t1 / stats.n,
+      t2: stats.t2 / stats.n,
+      t3: stats.t3 / stats.n,
+      n: stats.n
+    };
+  }
+
+  /* ---------------- validação walk-forward: a mesma regra em três blocos contínuos ---------------- */
+  function walkForward(s, cfg, mult) {
+    var out = [];
+    if (!s || s.n < 400) return out;
+    /* janela limitada aos últimos 2.400 candles: valida rápido e ainda dá 3 blocos úteis */
+    var lo = Math.max(90, s.n - 1200), span = s.n - 1 - lo;
+    if (span < 300) return out;
+    var step = Math.floor(span / 3);
+    for (var f = 0; f < 3; f++) {
+      var a = lo + f * step;
+      var b = f === 2 ? s.n - 1 : lo + (f + 1) * step;
+      var st = backtest(s, mult || RISK_ATR, cfg, a, b);
+      out.push({
+        block: f + 1,
+        from: s.c15[a] ? s.c15[a].t : 0,
+        to: s.c15[b] ? s.c15[b].t : 0,
+        stats: st,
+        exp: st.n ? st.rSum / st.n : 0,
+        hit: st.n ? st.win / st.n : 0
+      });
+    }
+    return out;
+  }
+  function wfOf(tf) {
+    var st = M.T[tf];
+    if (!st || !st.series) return [];
+    var s = st.series;
+    var key = s.n + "|" + (s.c15[s.n - 1] ? s.c15[s.n - 1].t : 0) + "|" + (st.mult || RISK_ATR);
+    if (st.wfKey === key && st.wf) return st.wf;
+    st.wf = walkForward(s, TF_CFG[tf], st.mult || RISK_ATR);
+    st.wfKey = key;
+    return st.wf;
+  }
+  /* ---------------- contenção ---------------- */
+  function gate(tf, dir, ts) {
+    var cfg = TF_CFG[tf] || {};
+    var real = M.feed.filter(function (x) { return !x.test; });
+    var k = dayKey(ts);
+    var today = real.filter(function (x) { return x.tf === tf && x.dir === dir && dayKey(x.t) === k; });
+    var cap = cfg.cap || 2;
+    if (today.length >= cap) return { ok: false, why: tf + " já publicou " + cap + " vezes neste lado hoje" };
+    var st = M.T[tf];
+    if (st && st.lock === dir) return { ok: false, why: "setup de " + tf + " já confirmado, aguardando invalidação" };
+    var mine = real.filter(function (x) { return x.tf === tf; });
+    if (mine.length && mine[0].dir === dir && ts - mine[0].t < (cfg.gap || COOLDOWN)) {return { ok: false, why: "espera de " + Math.round((cfg.gap || COOLDOWN) / 60000) + " min no " + tf };
+    }
+    if (real.length && ts - real[0].t < MINGAP) return { ok: false, why: "espaçamento mínimo de 30 min entre gatilhos" };
+    return { ok: true, why: "" };
+  }
+
+  /* trava de fluxo: o delta do 1m não pode estar empurrando contra o lado do gatilho */
+  function flowGate(side) {
+    if (!OF.ready || OF.n < 300) return { ok: true, why: "" };
+    var tot = OF.buy + OF.sell;
+    if (!(tot > 0)) return { ok: true, why: "" };
+    var share = Math.abs(OF.delta) / tot;
+    var against = side === "long" ? OF.delta < 0 : OF.delta > 0;
+    if (against && share >= 0.12) {
+      return { ok: false, why: "delta " + btc(OF.delta) + " contra o " + (side === "long" ? "lado comprador" : "lado vendedor") };
+    }
+    return { ok: true, why: "" };
+  }
+
+  /* ---------------- proteção de capital: sequência, limite diário e notícias ---------------- */
+  function rOf(it) {
+    if (!it || !it.done) return null;
+    if (it.done === "alvo3") return 1.9;
+    if (it.done === "alvo2") return 1.3;
+    if (it.done === "zero") return 0.4;
+    if (it.done === "alvo1") return 0.4;
+    if (it.done === "stop") return (it.state || 0) >= 1 ? 0.4 : -1;
+    return null;
+  }
+  function qualityStats() {
+    var closed = M.feed.filter(function (x) { return !x.test && x.done && rOf(x) != null; });
+    var day = dayKey(Date.now());
+    var out = { n: 0, win: 0, loss: 0, be: 0, r: 0, dayR: 0, dayN: 0, streak: 0, tf: {} };
+    closed.forEach(function (x) {
+      var r = rOf(x);
+      out.n++; out.r += r;
+      if (r > 0) out.win++; else if (r < 0) out.loss++; else out.be++;
+      if (dayKey(x.t) === day) { out.dayR += r; out.dayN++; }
+      var k = x.tf || "1m", b = out.tf[k] || (out.tf[k] = { n: 0, win: 0, loss: 0, r: 0 });
+      b.n++; b.r += r; if (r > 0) b.win++; else if (r < 0) b.loss++;
+    });
+    /* sequência conta só o dia corrente: o limite é diário, não uma pausa eterna */
+    for (var i = 0; i < closed.length; i++) {
+      if (dayKey(closed[i].t) !== day) break;
+      var r2 = rOf(closed[i]);
+      if (r2 < 0) out.streak++; else break;
+    }
+    return out;
+  }
+  function newsState(ts) {
+    var now = ts || Date.now();
+    if (!prefs.news) return { ok: true, why: "" };for (var i = 0; i < EV.length; i++) {
+      var e = EV[i];
+      var before = (e.imp === "alta" ? prefs.before : Math.round(prefs.before / 2)) * 60000;
+      var after = (e.imp === "alta" ? prefs.after : Math.round(prefs.after / 2)) * 60000;
+      if (now >= e.t - before && now <= e.t + after) {
+        return { ok: false, why: "janela de " + (e.imp === "alta" ? "notícia de alto impacto" : "evento") + ": " +
+          (e.title || "evento") + " · " + hhmm(e.t), until: e.t + after };
+      }
+    }
+    if (M.spike && now < M.spike.until) return { ok: false, why: M.spike.why, until: M.spike.until };
+    return { ok: true, why: "" };
+  }
+  function riskGate(ts) {
+    var q = qualityStats();
+    if (prefs.maxDia > 0 && q.dayR <= -prefs.maxDia) {
+      return { ok: false, why: "limite diário de -" + prefs.maxDia + "R atingido (" + q.dayR.toFixed(1).replace(".", ",") + "R hoje)" };
+    }
+    if (prefs.maxSeq > 0 && q.streak >= prefs.maxSeq) {
+      return { ok: false, why: q.streak + " perdas seguidas: pausa até um resultado positivo" };
+    }
+    return newsState(ts);
+  }
+
+  /* ---------------- probabilidade real por setup ----------------
+     Cada setup é medido no histórico carregado com o MESMO plano do gatilho (stop em ATR, alvos 1R/2R/3R,
+     parciais 40/30/30). Amostras sem sobreposição (um registro por setup a cada 6 candles), treino 60% e
+     validação 40%. A probabilidade só aparece com 30+ amostras; abaixo disso o WLP diz "amostra insuficiente". */
+  var PS_MIN = 30, PS_GAP = 6;
+  function wilson(w, n) {
+    if (!n) return [0, 0];
+    var z = 1.96, p = w / n, d = 1 + z * z / n, c = p + z * z / (2 * n);
+    var m = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n));
+    return [Math.max(0, (c - m) / d), Math.min(1, (c + m) / d)];
+  }
+  function psKey(name, side) { return String(name).replace(" + confluência", "") + "|" + side; }
+  function simPlan(s, i, long, mult) {
+    var atr = s.a[i];
+    if (!(atr > 0) || i + 97 > s.n - 1) return null;
+    var entry = s.closes[i], risk = atr * mult, dir = long ? 1 : -1;
+    var stop = entry - dir * risk, tg = [1, 2, 3].map(function (k) { return entry + dir * risk * k; });
+    var rem = 1, r = 0, h1 = false, h2 = false, h3 = false;
+    for (var j = i + 1; j <= i + 97; j++) {
+      var b = s.c15[j];
+      if (long ? b.l <= stop : b.h >= stop) { r += rem * ((stop - entry) * dir) / risk; rem = 0; break; }
+      if (!h1 && (long ? b.h >= tg[0] : b.l <= tg[0])) { h1 = true; r += 0.4; rem = 0.6; stop = entry; }
+      if (h1 && !h2 && (long ? b.h >= tg[1] : b.l <= tg[1])) { h2 = true; r += 0.6; rem = 0.3; stop = tg[0]; }
+      if (h2 && !h3 && (long ? b.h >= tg[2] : b.l <= tg[2])) { h3 = true; r += 0.9; rem = 0; break; }
+    }
+    if (rem > 0) r += rem * ((s.closes[i + 97] - entry) * dir) / risk;
+    return { r: r, h1: h1 };
+  }
+  function medirSetups(s) {
+    if (!s || !s.n || s.n < 300 || !s.c15) return {};
+    var key = s.n + "|" + s.c15[s.n - 1].t;
+    if (s.psKey === key && s.psTab) return s.psTab;
+    var from = Math.max(90, s.n - 2500), to = s.n - 98;
+    var tab = {};
+    if (to - from < 200) { s.psKey = key; s.psTab = tab; return tab; }
+    var split = from + Math.floor((to - from) * 0.6);
+    var base = { long: { n: 0, w: 0, r: 0 }, short: { n: 0, w: 0, r: 0 } };
+    var last = {}, regBase = {};
+    for (var i = from; i < to; i++) {
+      var per = i < split ? "tr" : "va", su = setupsAt(s, i), rgc = regimeName(s, i).cod;
+      ["long", "short"].forEach(function (side) {
+        var sim = simPlan(s, i, side === "long", RISK_ATR);
+        if (!sim) return;
+        base[side].n++; base[side].w += sim.h1 ? 1 : 0; base[side].r += sim.r;
+        var rb = regBase[rgc + "|" + side] || (regBase[rgc + "|" + side] = { n: 0, w: 0 });
+        rb.n++; rb.w += sim.h1 ? 1 : 0;
+        su[side].list.forEach(function (x) {
+          var k = psKey(x.n, side);
+          if (last[k] != null && i - last[k] < PS_GAP) return;
+          last[k] = i;
+          var o = tab[k] || (tab[k] = { tr: { n: 0, w: 0, r: 0 }, va: { n: 0, w: 0, r: 0 } });
+          o[per].n++; o[per].w += sim.h1 ? 1 : 0; o[per].r += sim.r;
+          o.rg = o.rg || {};
+          var og = o.rg[rgc] || (o.rg[rgc] = { n: 0, w: 0 });
+          og.n++; og.w += sim.h1 ? 1 : 0;
+        });
+      });
+    }
+    Object.keys(tab).forEach(function (k) {
+      var side = k.split("|")[1], o = tab[k], b = base[side];
+      var N = o.tr.n + o.va.n, W = o.tr.w + o.va.w, R = o.tr.r + o.va.r;
+      var ci = wilson(W, N);
+      var eT = o.tr.n ? o.tr.r / o.tr.n : 0, eV = o.va.n ? o.va.r / o.va.n : 0;
+      var bp = b.n ? b.w / b.n : 0, be = b.n ? b.r / b.n : 0;
+      var st = "inconclusivo";
+      if (N < PS_MIN) st = "amostra";
+      else if (eT > 0 && eV > 0 && o.va.n >= 10 && W / N > bp + 0.02) st = "validado";
+      else if (eT < 0 && eV < 0) st = "reprovado";
+      tab[k] = { N: N, nT: o.tr.n, nV: o.va.n, p: N ? W / N : 0, lo: ci[0], hi: ci[1], e: N ? R / N : 0,
+                 eT: eT, eV: eV, bp: bp, be: be, status: st, rg: o.rg || {} };
+    });
+    s.psBase = { long: base.long.n ? base.long.w / base.long.n : null, short: base.short.n ? base.short.w / base.short.n : null, nL: base.long.n, nS: base.short.n };
+    s.psReg = regBase;
+    s.psKey = key; s.psTab = tab;
+    return tab;
+  }
+  /* setup reprovado (expectância negativa no treino e na validação) deixa de contar na 9ª checagem */
+  function psFilter(s, su, side) {
+    var ps = s && s.ps;
+    if (!ps || !su.list.length) return su;
+    var out = su.list.filter(function (x) { var st = ps[psKey(x.n, side)]; return !(st && st.status === "reprovado"); });
+    return out.length === su.list.length ? su : { list: out, fib: su.fib, room: su.room };
+  }
+  function setupProbsFor(s, names, side) {
+    var ps = s && s.ps;
+    return names.map(function (n) {
+      var st = ps && ps[psKey(n, side)];
+      return st ? { n: n, p: st.p, lo: st.lo, hi: st.hi, N: st.N, e: st.e, status: st.status } : { n: n, N: 0, status: "amostra" };
+    });
+  }
+  function pctI(v) { return Math.round(v * 100); }
+
+  /* ===================== WLP INTELIGENTE =====================
+     Seis módulos sobre o mesmo histórico: regime, calibração por setup, ranking, confluência adaptativa,
+     filtro de falsos rompimentos e aprendizado com o resultado real. O gatilho só sai com chance e
+     confirmação entre 70% e 100%. */
+  var IA = { minP: 0.70, maxP: 1.0, minConf: 0.70, minN: 12, k: 12, live: 3, blk: { fake: 0, regime: 0, prob: 0, conf: 0 } };
+  var IA_FLAGS = ["Tendência (EMA 21/55)", "Estrutura rompida", "Momentum (MACD)", "Força (RSI)", "Volume", "DMI / ADX", "TF superior 1", "TF superior 2", "Setup ativo"];
+  var IA_REG = { alta: "Tendência de alta", baixa: "Tendência de baixa", lat: "Lateral", vol: "Volátil", comp: "Compressão", trans: "Transição" };
+
+  function shrink(w, n, base, k) { var b = base != null ? base : 0.5; return (w + k * b) / (n + k); }
+
+  /* 1) detector de regime */
+  function regimeName(s, i) {
+    var r = regimeOf(s, i), a = s.a[i] || 0, sum = 0, n2 = 0, k;
+    for (k = Math.max(0, i - 100); k <= i; k++) if (s.a[k] > 0) { sum += s.a[k]; n2++; }
+    var vr = n2 && sum > 0 ? a / (sum / n2) : 1, cod;
+    if (vr >= 1.6 && r.bw >= 1.3) cod = "vol";
+    else if (r.range) cod = "lat";
+    else if (r.trend >= 55 && r.slope > 0) cod = "alta";
+    else if (r.trend >= 55 && r.slope < 0) cod = "baixa";
+    else if (r.bw < 0.7) cod = "comp";
+    else cod = "trans";
+    return { cod: cod, nome: IA_REG[cod], trend: r.trend, er: r.er, adx: r.adx, bw: r.bw, vr: vr, slope: r.slope };
+  }
+  function regimeFit(reg, long) {
+    if (reg.cod === "lat") return { ok: false, f: 0, why: "mercado lateral" };
+    if (reg.cod === "vol") return { ok: false, f: 0, why: "mercado volátil demais" };
+    if (reg.cod === "alta" && !long) return { ok: false, f: 0, why: "venda contra tendência de alta" };
+    if (reg.cod === "baixa" && long) return { ok: false, f: 0, why: "compra contra tendência de baixa" };
+    if (reg.cod === "trans") return { ok: true, f: 0.95, why: "" };
+    if (reg.cod === "comp") return { ok: true, f: 0.92, why: "" };
+    return { ok: true, f: 1, why: "" };
+  }
+
+  /* 4) confluência adaptativa: o peso de cada checagem vem do quanto ela mudou o acerto no histórico */
+  function flagsAt(s, i, long, cfg) {
+    var price = s.closes[i], hi = -Infinity, lo = Infinity, k;
+    for (k = Math.max(0, i - 20); k < i; k++) { if (s.highs[k] > hi) hi = s.highs[k]; if (s.lows[k] < lo) lo = s.lows[k]; }
+    var h1 = s.htf[i], h2 = s.htf4[i], adxV = s.adx[i], volX = s.av[i] > 0 ? s.vols[i] / s.av[i] : 0;
+    var vmin = (cfg && cfg.vol) || 1.4;
+    var up1 = h1 >= 0 && s.he21[h1] > s.he55[h1], dn1 = h1 >= 0 && s.he21[h1] < s.he55[h1];
+    var up2 = h2 >= 0 && s.he4_21[h2] > s.he4_55[h2], dn2 = h2 >= 0 && s.he4_21[h2] < s.he4_55[h2];
+    if (long) return [s.e21[i] > s.e55[i] && price > s.e21[i], price > hi, s.m.hist[i] > 0 && s.m.hist[i] > s.m.hist[i - 1],
+      s.r[i] > 52 && s.r[i] >= s.r[i - 1], volX > vmin, adxV >= 20 && s.dip[i] > s.din[i], up1, up2];
+    return [s.e21[i] < s.e55[i] && price < s.e21[i], price < lo, s.m.hist[i] < 0 && s.m.hist[i] < s.m.hist[i - 1],
+      s.r[i] < 48 && s.r[i] <= s.r[i - 1], volX > vmin, adxV >= 20 && s.din[i] > s.dip[i], dn1, dn2];
+  }
+  function medirPesos(s, cfg) {
+    if (!s || !s.n || s.n < 300 || !s.c15) return null;
+    var key = s.n + "|" + s.c15[s.n - 1].t;
+    if (s.fwKey === key && s.fw) return s.fw;
+    var from = Math.max(90, s.n - 2500), to = s.n - 98, cnt = [], f, tot = { n: 0, w: 0 };
+    for (f = 0; f < 8; f++) cnt.push({ t: { n: 0, w: 0 }, f: { n: 0, w: 0 } });
+    for (var i = from; i < to; i += 2) {
+      [true, false].forEach(function (long) {
+        var sim = simPlan(s, i, long, RISK_ATR);
+        if (!sim) return;
+        var fl = flagsAt(s, i, long, cfg), win = sim.h1 ? 1 : 0, q;
+        tot.n++; tot.w += win;
+        for (q = 0; q < 8; q++) { var c = fl[q] ? cnt[q].t : cnt[q].f; c.n++; c.w += win; }
+      });
+    }
+    var base = tot.n ? tot.w / tot.n : 0.5, w = [], lift = [];
+    for (f = 0; f < 8; f++) {
+      var pT = shrink(cnt[f].t.w, cnt[f].t.n, base, 20), pF = shrink(cnt[f].f.w, cnt[f].f.n, base, 20);
+      var l = pT - pF;
+      lift.push(l);
+      w.push(Math.max(0.4, Math.min(2.0, 1 + l * 6)));
+    }
+    w.push(1.3); lift.push(null);
+    s.fwKey = key;
+    s.fw = { w: w, lift: lift, n: tot.n, base: base };
+    return s.fw;
+  }
+  function confAdapt(s, sd) {
+    var fw = s && s.fw;
+    if (!fw || !sd || !sd.flags) return null;
+    var num = 0, den = 0, f;
+    for (f = 0; f < 9; f++) { den += fw.w[f]; if (sd.flags[f]) num += fw.w[f]; }
+    var c = den ? num / den : 0;
+    if (sd.falso) c -= 0.15;
+    if (sd.exausto) c -= 0.10;
+    return Math.max(0, Math.min(1, c));
+  }
+
+  /* 5) filtro de falsos rompimentos */
+  function falsoRompeIA(s, i, long) {
+    if (!s || i < 30) return { fake: false, why: "" };
+    if (falsoRompe(s, i, long)) return { fake: true, why: "o pavio rompeu o nível e o candle fechou de volta (armadilha)" };
+    var lvl = long ? -Infinity : Infinity, k;
+    for (k = i - 23; k <= i - 4; k++) { if (long) { if (s.highs[k] > lvl) lvl = s.highs[k]; } else if (s.lows[k] < lvl) lvl = s.lows[k]; }
+    var broke = false;
+    for (k = i - 3; k < i; k++) if (long ? s.closes[k] > lvl : s.closes[k] < lvl) broke = true;
+    if (broke && (long ? s.closes[i] < lvl : s.closes[i] > lvl)) return { fake: true, why: "o rompimento dos últimos candles não se sustentou" };
+    var c = s.c15[i], rng = c.h - c.l, body = Math.abs(c.c - c.o), volX = s.av[i] > 0 ? s.vols[i] / s.av[i] : 0;
+    var now = long ? (s.closes[i] > lvl && s.closes[i - 1] <= lvl) : (s.closes[i] < lvl && s.closes[i - 1] >= lvl);
+    if (now && rng > 0 && (body < 0.45 * rng || volX < 1.0)) return { fake: true, why: "rompimento sem corpo ou sem volume (provável falso)" };
+    return { fake: false, why: "" };
+  }
+
+  /* 6) aprendizado: resultado real de cada gatilho fechado volta para a estatística */
+  function aprender() {
+    var out = { n: 0, w: 0, r: 0, setups: {}, regs: {}, recent: { n: 0, w: 0 } };
+    var closed = M.feed.filter(function (x) { return !x.test && x.done && rOf(x) != null; });
+    closed.forEach(function (x, idx) {
+      var r = rOf(x), win = r > 0 ? 1 : 0;
+      out.n++; out.w += win; out.r += r;
+      if (idx < 10) { out.recent.n++; out.recent.w += win; }
+      (x.setups || []).forEach(function (nm) {
+        var k = psKey(nm, x.dir), o = out.setups[k] || (out.setups[k] = { n: 0, w: 0, r: 0 });
+        o.n++; o.w += win; o.r += r;
+      });
+      if (x.rg) { var g = out.regs[x.rg] || (out.regs[x.rg] = { n: 0, w: 0, r: 0 }); g.n++; g.w += win; g.r += r; }
+    });
+    return out;
+  }
+
+  /* 2) calibração por setup (regime atual + resultado real) */
+  function pSetup(s, name, side, regCod, L) {
+    var ps = s && s.ps, q = ps && ps[psKey(name, side)];
+    if (!q || q.N < PS_MIN || q.status === "reprovado") return null;
+    var base = s.psBase && s.psBase[side] != null ? s.psBase[side] : 0.5;
+    var p = shrink(q.p * q.N, q.N, base, IA.k);
+    var rr = q.rg && q.rg[regCod];
+    if (rr && rr.n >= 10) p = 0.5 * p + 0.5 * shrink(rr.w, rr.n, p, 8);
+    var lv = L && L.setups[psKey(name, side)];
+    if (lv && lv.n >= 1) p = (p * 20 + IA.live * lv.w) / (20 + IA.live * lv.n);
+    return { n: name, p: Math.min(1, p), N: q.N, live: lv || null, status: q.status };
+  }
+  function iaProb(st, b, reg, L) {
+    var s = st.series, side = b.side, base = s.psBase && s.psBase[side] != null ? s.psBase[side] : 0.5;
+    var pt = null, nt = 0;
+    if (st.stats && st.stats.n >= IA.minN) { pt = shrink(st.stats.t1, st.stats.n, base, 8); nt = st.stats.n; }
+    if (pt == null) return null;
+    var num = 0, den = 0, used = [];
+    (b.setups || []).forEach(function (x) {
+      var q = pSetup(s, x.n, side, reg.cod, L);
+      if (q) { num += q.p * q.N; den += q.N; used.push(q); }
+    });
+    var psx = den ? num / den : null, p = psx != null ? 0.6 * pt + 0.4 * psx : pt;
+    var lg = L.regs[reg.cod];
+    if (lg && lg.n >= 1) p = (p * 20 + IA.live * lg.w) / (20 + IA.live * lg.n);
+    return { p: Math.min(IA.maxP, p), pt: pt, ps: psx, n: nt, used: used };
+  }
+  function iaMinP(L) { return IA.minP + (L.recent.n >= 10 && L.recent.w / L.recent.n < 0.4 ? 0.05 : 0); }
+
+  /* portão do gatilho: chance, confirmação, regime e falso rompimento */
+  function iaEval(tf, st) {
+    var out = { ok: false, ia: false, p: null, conf: null, regime: null, fake: null, why: "", side: null, minP: IA.minP };
+    var s = st.series, sn = st.snap;
+    if (!s || !sn || !st.best || s.n < 100) { out.why = "motor ainda carregando"; return out; }
+    var b = sn.long.strong ? sn.long : sn.short.strong ? sn.short : st.best;
+    var long = b.side === "long", i = s.n - 1, L = aprender();
+    var reg = regimeName(s, i), fit = regimeFit(reg, long), fk = falsoRompeIA(s, i, long);
+    var pr = iaProb(st, b, reg, L), cf = confAdapt(s, b);
+    out.side = b.side; out.regime = reg; out.fake = fk; out.pr = pr; out.minP = iaMinP(L);
+    out.p = pr ? pr.p : null;
+    out.conf = cf == null ? null : cf * fit.f;
+    var why = [];
+    if (!fit.ok) why.push("regime: " + fit.why);
+    if (fk.fake) why.push("falso rompimento: " + fk.why);
+    if (out.p == null) why.push("amostra insuficiente para calcular a chance");
+    else if (out.p < out.minP) why.push("chance " + pctI(out.p) + "% abaixo do mínimo de " + pctI(out.minP) + "%");
+    if (out.conf == null) why.push("confluência ainda carregando");
+    else if (out.conf < IA.minConf) why.push("confirmação " + pctI(out.conf) + "% abaixo de " + pctI(IA.minConf) + "%");
+    out.why = why.join(" · ");
+    out.ia = !why.length;
+    out.ok = !!b.strong && out.ia;
+    out.reg = { fit: fit.ok, fake: fk.fake, prob: out.p == null || out.p < out.minP, conf: out.conf == null || out.conf < IA.minConf };
+    return out;
+  }
+  function iaCount(iq) {
+    if (!iq) return;
+    if (!iq.reg.fit) IA.blk.regime++;
+    if (iq.reg.fake) IA.blk.fake++;
+    if (iq.reg.prob) IA.blk.prob++;
+    if (iq.reg.conf) IA.blk.conf++;
+  }
+  function iaTop() {
+    var best = null;
+    ["1m", "5m"].forEach(function (tf) {
+      var st = M.T[tf];
+      if (!st || !st.iq || !st.best) return;
+      var c = { tf: tf, st: st, iq: st.iq, strong: !!st.best.strong || st.iq.ok };
+      if (!best || (c.iq.ok && !best.iq.ok) || (c.iq.ok === best.iq.ok && (c.iq.p || 0) > (best.iq.p || 0))) best = c;
+    });
+    return best;
+  }
+
+  /* ---------------- chance real por minutagem ----------------
+     Tudo vem do histórico carregado: com gatilho forte em 1m/5m, a taxa do alvo 1 antes do stop dos gatilhos iguais;
+     com setup ativo, a média ponderada dos setups medidos (30+ amostras); sem setup, a taxa-base do lado. */
+  function tfChance(tf) {
+    var st = M.T[tf];
+    if (!st || !st.snap || !st.best) return null;
+    var side = st.best.side, s = st.series, ps = s && s.ps;
+    if (OPERATE[tf] && st.best.strong && st.stats && st.stats.n >= 12) {
+      return { p: st.stats.t1 / st.stats.n, n: st.stats.n, side: side, src: "gatilho" };
+    }
+    var num = 0, den = 0;
+    if (ps) (st.best.setups || []).forEach(function (x) {
+      var q = ps[psKey(x.n, side)];
+      if (q && q.N >= PS_MIN && q.status !== "reprovado") { num += q.p * q.N; den += q.N; }
+    });
+    if (den > 0) return { p: num / den, n: den, side: side, src: "setup" };
+    var b = s && s.psBase;
+    if (b && b[side] != null) return { p: b[side], n: side === "long" ? b.nL : b.nS, side: side, src: "base" };
+    return null;
+  }
+  function chTxt(c) { return c ? Math.round(c.p * 100) + "%" : "—"; }
+  function chSrc(c) {
+    if (!c) return "histórico ainda carregando";
+    return c.src === "gatilho" ? "gatilhos iguais: " + chTxt(c) + " chegaram ao alvo 1 antes do stop (" + c.n + " casos)"
+      : c.src === "setup" ? "setups ativos: " + chTxt(c) + " de acerto no alvo 1 (" + c.n + " casos)"
+      : "sem setup ativo: taxa-base do lado, " + chTxt(c) + " (" + c.n + " casos)";
+  }
+  function probTxt(x) {
+    if (!x || x.status === "amostra" || !x.N || x.N < PS_MIN) return "amostra insuficiente" + (x && x.N ? " (n=" + x.N + ")" : "");
+    return pctI(x.p) + "% (IC " + pctI(x.lo) + "–" + pctI(x.hi) + "%, n=" + x.N + ")";
+  }
+
+  /* ---------------- diário de operações ---------------- */
+  var DI = { f: "todos", tf: "todos", per: "tudo", ptf: "1m" };
+  function diaryRows() {
+    var now = Date.now(), lim = DI.per === "hoje" ? dayKey(now) : null, w7 = now - 7 * 86400000;
+    return M.feed.filter(function (x) {
+      if (x.test) return false;
+      if (DI.f === "operei" && x.took !== true) return false;
+      if (DI.f === "nao" && x.took !== false) return false;
+      if (DI.tf !== "todos" && x.tf !== DI.tf) return false;
+      if (DI.per === "hoje" && dayKey(x.t) !== lim) return false;
+      if (DI.per === "7d" && x.t < w7) return false;
+      return true;
+    });
+  }
+  function rStr(r) { return (r >= 0 ? "+" : "") + r.toFixed(2).replace(".", ",") + "R"; }
+  function renderDiary() {
+    var grid = el("dyGrid"), body = el("dyBody");
+    if (!grid || !body) return;
+    var rows = diaryRows();
+    var closed = rows.filter(function (x) { return x.done && rOf(x) != null; }).slice().reverse();
+    var n = closed.length, win = 0, loss = 0, sum = 0, gw = 0, gl = 0, usd = 0, usdN = 0, eq = 0, peak = 0, dd = 0, curve = [0];
+    closed.forEach(function (x) {
+      var r = rOf(x); sum += r; eq += r; curve.push(eq);
+      if (eq > peak) peak = eq; if (peak - eq > dd) dd = peak - eq;
+      if (r > 0) { win++; gw += r; } else if (r < 0) { loss++; gl += -r; }
+      if (x.took === true) { usd += r * ((x.plan && x.plan.riskUSD) || CONTA.saldo * CONTA.risco / 100); usdN++; }
+    });
+    var open = rows.filter(function (x) { return !x.done; }).length;
+    var took = rows.filter(function (x) { return x.took === true; }).length;
+    var exp = n ? sum / n : 0, pf = gl > 0 ? gw / gl : (gw > 0 ? 99 : 0);
+    var cards = [
+      { l: "Sinais", v: String(rows.length), s: open + " abertos · " + n + " encerrados", c: "" },
+      { l: "Operei", v: String(took), s: "marcados por você", c: "" },
+      { l: "Acerto", v: n ? Math.round(win / n * 100) + "%" : "—", s: win + " ganhos · " + loss + " perdas", c: n && win / n >= 0.5 ? "up" : n ? "down" : ""
